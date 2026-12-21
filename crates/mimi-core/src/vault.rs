@@ -383,7 +383,13 @@ impl Vault {
             .ok_or(Error::Locked)?
             .secrets
             .push(secret.clone());
-        self.persist()?;
+        if let Err(e) = self.persist() {
+            // Not saved, so not there: what is shown must be what the file holds.
+            if let Some(open) = self.open.as_mut() {
+                open.secrets.pop();
+            }
+            return Err(e);
+        }
         Ok(secret)
     }
 
@@ -398,9 +404,17 @@ impl Vault {
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or(Error::NotFound)?;
+        let before = secret.clone();
         secret.update(name, fields);
         let updated = secret.clone();
-        self.persist()?;
+        if let Err(e) = self.persist() {
+            if let Some(open) = self.open.as_mut()
+                && let Some(shown) = open.secrets.iter_mut().find(|s| s.id == id)
+            {
+                *shown = before;
+            }
+            return Err(e);
+        }
         Ok(updated)
     }
 
@@ -415,8 +429,15 @@ impl Vault {
             .iter()
             .position(|s| s.id == id)
             .ok_or(Error::NotFound)?;
-        open.secrets.remove(at);
-        self.persist()
+        let removed = open.secrets.remove(at);
+        if let Err(e) = self.persist() {
+            if let Some(open) = self.open.as_mut() {
+                let back = at.min(open.secrets.len());
+                open.secrets.insert(back, removed);
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Removes several secrets with one save. Ids that are not there are skipped.
@@ -425,8 +446,15 @@ impl Vault {
     /// [`Error::Locked`] or [`Error::Io`].
     pub fn delete_secrets(&mut self, ids: &[String]) -> Result<()> {
         let open = self.open.as_mut().ok_or(Error::Locked)?;
+        let before = open.secrets.clone();
         open.secrets.retain(|s| !ids.contains(&s.id));
-        self.persist()
+        if let Err(e) = self.persist() {
+            if let Some(open) = self.open.as_mut() {
+                open.secrets = before;
+            }
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// Checks a master password against the open vault's key, without touching the file. For
@@ -460,8 +488,16 @@ impl Vault {
             return Err(Error::WrongCurrentPassword);
         }
         require_strong_enough(new)?;
+        let before = (open.key.clone(), open.salt, open.kdf);
         self.rekey(new)?;
-        self.persist()?;
+        if let Err(e) = self.persist() {
+            // The file still has the old key. Keeping the new one here would let the next save
+            // apply a password that was never confirmed.
+            if let Some(open) = self.open.as_mut() {
+                (open.key, open.salt, open.kdf) = before;
+            }
+            return Err(e);
+        }
         // The copy made when a format 1 vault was upgraded still opens with the old password.
         let copy = self.legacy_backup_path();
         let removed = wipe_file(&copy);
@@ -901,6 +937,85 @@ mod tests {
         assert!(v.unlock("a fine, longer passphrase").is_err());
         assert!(!v.is_unlocked());
         assert!(!v.exists(), "no vault file was made");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Makes the next save fail: a folder is where its temporary file goes.
+    fn block_saving(v: &Vault) -> PathBuf {
+        let blocker = atomic::temp_path(v.path());
+        fs::create_dir(&blocker).unwrap();
+        blocker
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_file_and_what_is_shown_as_they_were() {
+        let (dir, mut v) = temp_vault("failed-save");
+        v.unlock("a fine, longer passphrase").unwrap();
+        let kept = v
+            .create_secret(Kind::Note, "kept", &Fields::default())
+            .unwrap();
+        let before = fs::read(v.path()).unwrap();
+        let blocker = block_saving(&v);
+
+        // Each way of changing the vault, failing to save.
+        assert!(
+            v.create_secret(Kind::Note, "new", &Fields::default())
+                .is_err()
+        );
+        let renamed = Fields {
+            note: "changed".into(),
+            ..Fields::default()
+        };
+        assert!(v.update_secret(&kept.id, "renamed", &renamed).is_err());
+        assert!(v.delete_secret(&kept.id).is_err());
+        assert!(v.delete_secrets(std::slice::from_ref(&kept.id)).is_err());
+
+        assert_eq!(
+            fs::read(v.path()).unwrap(),
+            before,
+            "the file was not touched"
+        );
+        let shown = v.secrets().unwrap();
+        assert_eq!(shown.len(), 1, "what is shown is what the file holds");
+        assert_eq!(shown[0].name, "kept");
+        assert_eq!(shown[0].text("note"), "");
+
+        // Once saving works again, nothing that failed comes back.
+        fs::remove_dir(&blocker).unwrap();
+        v.create_secret(Kind::Note, "later", &Fields::default())
+            .unwrap();
+        v.lock();
+        v.unlock("a fine, longer passphrase").unwrap();
+        let names: Vec<&str> = v
+            .secrets()
+            .unwrap()
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert_eq!(names, ["kept", "later"]);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_change_that_cannot_be_saved_does_not_change_the_password() {
+        let (dir, mut v) = temp_vault("failed-rekey");
+        v.unlock("a fine, longer passphrase").unwrap();
+        let blocker = block_saving(&v);
+        assert!(
+            v.change_master_password("a fine, longer passphrase", "another fine passphrase")
+                .is_err()
+        );
+        // Saving again, later, must not quietly apply the password that was refused.
+        fs::remove_dir(&blocker).unwrap();
+        v.create_secret(Kind::Note, "after", &Fields::default())
+            .unwrap();
+        v.lock();
+        assert!(matches!(
+            v.unlock("another fine passphrase"),
+            Err(Error::InvalidPassword)
+        ));
+        v.unlock("a fine, longer passphrase").unwrap();
+        assert_eq!(v.secrets().unwrap().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 }
