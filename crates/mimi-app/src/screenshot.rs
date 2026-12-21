@@ -10,6 +10,7 @@
 //! | `--show <names>` | Comma-separated: `light`, then one scene: `unlock`, `create`, `notes`, `logins`, `apikeys`, `options`, `editor` (the first login), `newlogin`, `newkey`, `newnote`, `generator`, `password` (change master password), `rules` (the password rules), `reauth` (confirm the master password), `deleteall`, `export`, `delete`, `about`, `guide`, `terms`, `privacy` |
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use egui::ViewportCommand;
 use mimi_core::config::{AppFolder, Theme};
@@ -26,6 +27,17 @@ const SETTLE: usize = 20;
 /// Frames after which a picture that never came is given up.
 const GIVE_UP: usize = 600;
 
+/// Where the picture lands when the window hands it over. Compares equal to any other, so `Shot`
+/// can still be compared.
+#[derive(Debug, Default, Clone)]
+struct Picture(Arc<Mutex<Option<Arc<egui::ColorImage>>>>);
+
+impl PartialEq for Picture {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// What the command line asked for, and how far the scene has got.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Shot {
@@ -35,6 +47,7 @@ pub(crate) struct Shot {
     show: Vec<String>,
     frame: usize,
     asked: bool,
+    picture: Picture,
     pub scratch: PathBuf,
 }
 
@@ -172,14 +185,16 @@ impl MimiApp {
         }
         if shot.frame >= SETTLE && !shot.asked {
             shot.asked = true;
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::UserData::default()));
+            let slot = Arc::clone(&shot.picture.0);
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(egui::ScreenshotCallback::new(
+                move |image| {
+                    if let Ok(mut slot) = slot.lock() {
+                        *slot = Some(image);
+                    }
+                },
+            )));
         }
-        let picture = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Screenshot { image, .. } => Some(image.clone()),
-                _ => None,
-            })
-        });
+        let picture = shot.picture.0.lock().ok().and_then(|mut slot| slot.take());
         let mut done = shot.frame > GIVE_UP;
         if let Some(image) = picture {
             save_picture(&shot.file, &image);
@@ -277,8 +292,8 @@ fn save_picture(file: &std::path::Path, image: &egui::ColorImage) {
     if let Some(parent) = file.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let [w, h] = image.size;
-    let bytes: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+    let [w, h] = image.resolution();
+    let bytes: Vec<u8> = image.pixels().iter().flat_map(|p| p.to_array()).collect();
     let saved = image::RgbaImage::from_raw(w as u32, h as u32, bytes)
         .ok_or_else(|| "the picture had an unexpected size".to_string())
         .and_then(|picture| picture.save(file).map_err(|e| e.to_string()));

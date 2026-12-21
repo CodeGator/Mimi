@@ -1,6 +1,6 @@
 //! Password strength, and the password generator.
 
-use rand::Rng;
+use rand::RngExt;
 
 use crate::vault::MIN_MASTER_PASSWORD_LENGTH;
 

@@ -114,7 +114,7 @@ impl<'a> Dialog<'a> {
         let pal = crate::style::palette(ctx);
         let mut answer = None;
         let frame = Frame::popup(&ctx.global_style()).inner_margin(Margin::same(22));
-        egui::Modal::new(Id::new(self.id))
+        egui::Modal::new(Id::unique(self.id))
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_width(width);

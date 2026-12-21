@@ -11,7 +11,7 @@ use aes_gcm::aead::consts::U16;
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::aes::Aes256;
 use aes_gcm::{AesGcm, Nonce};
-use rand::RngCore;
+use rand::Rng;
 use zeroize::Zeroizing;
 
 use crate::error::{Error, Result};
@@ -106,13 +106,9 @@ pub fn derive_key(password: &str, salt: &[u8], kdf: Kdf) -> Result<Key> {
             if !n.is_power_of_two() || log_n > 255 {
                 return Err(Error::InvalidFormat);
             }
-            let params = scrypt::Params::new(
-                u8::try_from(log_n).map_err(|_| Error::InvalidFormat)?,
-                r,
-                p,
-                KEY_LENGTH,
-            )
-            .map_err(|_| Error::InvalidFormat)?;
+            let params =
+                scrypt::Params::new(u8::try_from(log_n).map_err(|_| Error::InvalidFormat)?, r, p)
+                    .map_err(|_| Error::InvalidFormat)?;
             scrypt::scrypt(password.as_bytes(), salt, &params, key.as_mut_slice())
                 .map_err(|_| Error::InvalidFormat)?;
         }
@@ -134,7 +130,7 @@ pub fn encrypt(key: &Key, plaintext: &str, aad: Option<&[u8]>) -> Result<Vec<u8>
         aad: aad.unwrap_or(&[]),
     };
     let sealed = cipher
-        .encrypt(Nonce::<U16>::from_slice(&iv), payload)
+        .encrypt(&Nonce::<U16>::from(iv), payload)
         .map_err(|_| Error::message("Encryption failed"))?;
     let mut out = Vec::with_capacity(IV_LENGTH + sealed.len());
     out.extend_from_slice(&iv);
@@ -153,12 +149,13 @@ pub fn decrypt(key: &Key, data: &[u8], aad: Option<&[u8]>) -> Result<Zeroizing<S
     let cipher =
         Cipher::new_from_slice(key.as_slice()).map_err(|_| Error::message("Invalid key"))?;
     let (iv, sealed) = data.split_at(IV_LENGTH);
+    let nonce = Nonce::<U16>::try_from(iv).map_err(|_| Error::InvalidFormat)?;
     let payload = Payload {
         msg: sealed,
         aad: aad.unwrap_or(&[]),
     };
     let plain = cipher
-        .decrypt(Nonce::<U16>::from_slice(iv), payload)
+        .decrypt(&nonce, payload)
         .map_err(|_| Error::InvalidPassword)?;
     let text = String::from_utf8(plain).map_err(|_| Error::InvalidFormat)?;
     Ok(Zeroizing::new(text))

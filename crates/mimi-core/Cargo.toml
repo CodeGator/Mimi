@@ -12,15 +12,15 @@ workspace = true
 [dependencies]
 serde_json.workspace = true
 thiserror.workspace = true
-aes-gcm = "0.10"
-scrypt = "0.11"
-pbkdf2 = "0.12"
-sha2 = "0.10"
-rand = "0.9"
+aes-gcm = "0.11"
+scrypt = "0.12"
+pbkdf2 = "0.13"
+sha2 = "0.11"
+rand = "0.10"
 zeroize = "1"
 subtle = "2"
-base64 = "0.22"
+base64 = "0.23"
 uuid = { version = "1", features = ["v4"] }
 jiff = "1"
 zip = { version = "9", default-features = false, features = ["deflate"] }
-dirs = "6"
+dirs = "7"

@@ -457,7 +457,7 @@ impl UpdateCheck {
         }
         let frame =
             egui::Frame::window(&ctx.global_style()).inner_margin(egui::Margin::same(MARGIN));
-        let mut pressed = egui::Modal::new(egui::Id::new("updates"))
+        let mut pressed = egui::Modal::new(egui::Id::unique("updates"))
             .frame(frame)
             .backdrop_color(Color32::TRANSPARENT)
             .show(ctx, |ui| {
