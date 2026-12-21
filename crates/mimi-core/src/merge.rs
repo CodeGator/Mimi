@@ -19,6 +19,17 @@ fn pick(existing: &str, imported: &str) -> String {
     }
 }
 
+/// [`pick`] for a password or a key: what the file has is used exactly as written, spaces at the
+/// ends included, because trimming would change the secret itself. A blank value in the file still
+/// leaves the existing one in place.
+fn pick_exact(existing: &str, imported: &str) -> String {
+    if imported.trim().is_empty() {
+        existing.to_owned()
+    } else {
+        imported.to_owned()
+    }
+}
+
 /// Two texts as one: either if the other is empty or inside it, otherwise both with `joiner`.
 fn combine(existing: &str, imported: &str, joiner: &str) -> String {
     let (e, i) = (existing.trim(), imported.trim());
@@ -66,7 +77,7 @@ pub fn merged(existing: &Secret, imported: &Imported) -> (String, Fields) {
         Kind::Login => Fields {
             url: pick(&ex.url, &im.url),
             username: pick(&ex.username, &im.username),
-            password: pick(&ex.password, &im.password),
+            password: pick_exact(&ex.password, &im.password),
             comments: combine(&ex.comments, &im.comments, "\n"),
             ..Fields::default()
         },
@@ -75,7 +86,7 @@ pub fn merged(existing: &Secret, imported: &Imported) -> (String, Fields) {
             ..Fields::default()
         },
         Kind::ApiKey => Fields {
-            key: pick(&ex.key, &im.key),
+            key: pick_exact(&ex.key, &im.key),
             comments: combine(&ex.comments, &im.comments, "\n"),
             expires_on: pick(&ex.expires_on, &im.expires_on),
             ..Fields::default()
@@ -224,5 +235,45 @@ mod tests {
             (f.key.as_str(), f.expires_on.as_str()),
             ("k2", "2030-01-01")
         );
+    }
+
+    #[test]
+    fn a_password_or_key_with_spaces_at_the_ends_is_merged_as_written() {
+        let existing = Secret::new(
+            Kind::Login,
+            "Site",
+            &Fields {
+                password: "old".into(),
+                ..Fields::default()
+            },
+        );
+        let file = imported(
+            "Site",
+            Fields {
+                password: "  spaced out  ".into(),
+                ..Fields::default()
+            },
+        );
+        assert_eq!(merged(&existing, &file).1.password, "  spaced out  ");
+
+        // A blank password in the file keeps the existing one.
+        let blank = imported(
+            "Site",
+            Fields {
+                password: "   ".into(),
+                ..Fields::default()
+            },
+        );
+        assert_eq!(merged(&existing, &blank).1.password, "old");
+
+        let key = Secret::new(Kind::ApiKey, "K", &Fields::default());
+        let file = imported(
+            "K",
+            Fields {
+                key: " sk-1 ".into(),
+                ..Fields::default()
+            },
+        );
+        assert_eq!(merged(&key, &file).1.key, " sk-1 ");
     }
 }
