@@ -316,15 +316,15 @@ impl MimiApp {
         let (title, text) = match c.kind {
             ExportKind::Logins => (
                 "Merge with existing logins",
-                "These logins already exist. Choose which to merge (imported data fills in empty fields).",
+                "These logins already exist. Choose which to merge. Where the file has a value it replaces what is there; comments are added to the ones you have.",
             ),
             ExportKind::Notes => (
                 "Merge with existing notes",
-                "These notes already exist. Choose which to merge (imported content fills in empty fields or appends).",
+                "These notes already exist. Choose which to merge. A note that differs is added after the one you have.",
             ),
             ExportKind::ApiKeys => (
                 "Merge with existing API keys",
-                "These API keys already exist. Choose which to merge (imported data fills in empty fields).",
+                "These API keys already exist. Choose which to merge. Where the file has a value it replaces what is there; comments are added to the ones you have.",
             ),
         };
         let mut d = Dialog::new(

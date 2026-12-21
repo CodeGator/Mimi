@@ -95,8 +95,9 @@ const GUIDE: &[Section] = &[
             "## Import",
             "Choose Import and pick a file that Mimi or MimiDesktop exported. If it is encrypted, \
              Mimi asks for its password. Items that match ones you already have are listed so you \
-             can choose which to merge. Merging fills in empty fields and never replaces what \
-             you have.",
+             can choose which to merge. Merging replaces what is there where the file has a \
+             value, and keeps what is there where the file has none. Comments and notes that \
+             differ are added after the ones you have.",
             "## LastPass",
             "Options > Convert imports logins from a LastPass CSV export. LastPass secure notes \
              are not imported. Delete the CSV afterwards: it is not encrypted.",

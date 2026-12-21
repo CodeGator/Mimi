@@ -8,7 +8,7 @@
 //! - [`secret`]: the three kinds of secret (login, note, API key) and their fields.
 //! - [`exchange`]: export and import files (logins, notes, API keys), with optional passwords.
 //! - [`lastpass`]: reading a LastPass CSV export.
-//! - [`merge`]: how imported entries find and fill in existing ones.
+//! - [`merge`]: how imported entries find and merge into existing ones.
 //! - [`backup`]: the backup zip.
 //! - [`atomic`]: writing a file so that a crash cannot leave half of it.
 //! - [`config`]: `config.json` and where the data lives.

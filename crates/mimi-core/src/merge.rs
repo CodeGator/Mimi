@@ -1,5 +1,6 @@
 //! How imported entries are matched with existing ones, and how a match is merged: what is
-//! imported fills in what is empty, and text that differs is appended.
+//! imported replaces what is there where it has a value (an empty value keeps what is there),
+//! and comments and notes that differ are appended.
 
 use crate::exchange::Imported;
 use crate::secret::{Fields, Kind, Secret};
