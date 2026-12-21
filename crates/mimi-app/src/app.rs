@@ -241,21 +241,22 @@ pub(crate) struct MimiApp {
     pub show_terms: bool,
     pub show_privacy: bool,
     pub last_activity: Instant,
-    pub was_minimized: bool,
     /// The secret whose copy button was pressed, and when.
     pub copied: Option<(String, Instant)>,
     /// Pages written for printing, to be deleted.
     pub print_jobs: Vec<crate::print::Handoff>,
     pub shot: Option<crate::screenshot::Shot>,
+    /// Second copies asking for the window (none in tests and screenshot runs).
+    pub show_requests: Option<crate::instance::ShowRequests>,
     title: String,
 }
 
 impl MimiApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>, folder: AppFolder) -> Self {
-        cc.egui_ctx.set_fonts(crate::fonts::definitions());
-        crate::style::apply(&cc.egui_ctx);
+    pub(crate) fn new(ctx: &Context, folder: AppFolder) -> Self {
+        ctx.set_fonts(crate::fonts::definitions());
+        crate::style::apply(ctx);
         let config = Config::load(&folder.config_path());
-        cc.egui_ctx.set_theme(egui_theme(config.theme()));
+        ctx.set_theme(egui_theme(config.theme()));
         let vault = Vault::new(folder.vault_path(&config));
         let has_vault = vault.exists();
         Self {
@@ -296,10 +297,10 @@ impl MimiApp {
             show_terms: false,
             show_privacy: false,
             last_activity: Instant::now(),
-            was_minimized: false,
             copied: None,
             print_jobs: Vec::new(),
             shot: None,
+            show_requests: None,
             title: String::new(),
         }
     }
@@ -311,7 +312,7 @@ impl MimiApp {
     ) -> Self {
         let folder = AppFolder::at(&shot.scratch);
         crate::screenshot::seed(&folder);
-        let mut app = Self::new(cc, folder);
+        let mut app = Self::new(&cc.egui_ctx, folder);
         if let Some(v) = &mut app.vault {
             let _ = v.unlock(crate::screenshot::DEMO_PASSWORD);
         }
@@ -510,27 +511,26 @@ impl MimiApp {
 
     /// Locks after a time without use, or when the window is minimized.
     fn watch_activity(&mut self, ctx: &Context) {
-        let busy = self.job.is_some();
         let (active, minimized) = ctx.input(|i| {
             let moved = i.pointer.delta() != egui::Vec2::ZERO;
+            // While the window is hidden, the input is still that of the last frame shown.
+            let shown = i.viewport().visible() != Some(false);
             (
-                !i.events.is_empty() || moved,
+                shown && (!i.events.is_empty() || moved),
                 i.viewport().minimized == Some(true),
             )
         });
         if active {
             self.last_activity = Instant::now();
         }
-        if !self.is_unlocked() || busy {
-            self.was_minimized = minimized;
+        // A job has the vault: this is looked at again when it gives it back.
+        if !self.is_unlocked() || self.job.is_some() {
             return;
         }
-        if minimized && !self.was_minimized {
+        if minimized {
             self.lock();
-            self.was_minimized = minimized;
             return;
         }
-        self.was_minimized = minimized;
         let minutes = self.config.idle_lock_minutes();
         if minutes > 0 {
             let limit = Duration::from_secs(u64::from(minutes) * 60);
@@ -541,6 +541,22 @@ impl MimiApp {
                     (limit - self.last_activity.elapsed()).min(Duration::from_secs(15)),
                 );
             }
+        }
+    }
+
+    /// What must go on whether or not the window is being drawn: eframe does not call `ui` for
+    /// a minimized or covered window.
+    fn background(&mut self, ctx: &Context) {
+        self.answer_show_requests(ctx);
+        self.poll_job(ctx);
+        self.clipboard.tick();
+        if let Some(due) = self.clipboard.due_in() {
+            ctx.request_repaint_after(due + Duration::from_millis(50));
+        }
+        self.watch_activity(ctx);
+        if std::mem::take(&mut self.scrub) {
+            // egui keeps typed text, and an undo history of it, in its memory.
+            ctx.data_mut(|d| d.clear());
         }
     }
 
@@ -564,6 +580,20 @@ impl MimiApp {
         ctx.send_viewport_cmd(ViewportCommand::Focus);
         if !self.is_unlocked() {
             self.unlock.focus = true;
+        }
+    }
+
+    /// Restores and brings forward the window when a second copy of Mimi was started.
+    fn answer_show_requests(&mut self, ctx: &Context) {
+        let asked = self
+            .show_requests
+            .as_ref()
+            .is_some_and(crate::instance::ShowRequests::take);
+        // The splash is in front of everything already, and shows the window when it ends.
+        if asked && self.splash.is_over() {
+            // A minimized window cannot take the focus: restore it first.
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            self.focus_unlock(ctx);
         }
     }
 
@@ -663,6 +693,10 @@ fn egui_theme(theme: Theme) -> egui::Theme {
 }
 
 impl eframe::App for MimiApp {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.background(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // The program is not drawn until the splash screen is over. (The vault is still
@@ -670,18 +704,8 @@ impl eframe::App for MimiApp {
         if self.splash.show(&ctx) {
             return;
         }
-        if std::mem::take(&mut self.scrub) {
-            // egui keeps typed text, and an undo history of it, in its memory.
-            ctx.data_mut(|d| d.clear());
-        }
         self.drive_screenshot(&ctx);
-        self.poll_job(&ctx);
-        self.clipboard.tick();
-        if let Some(due) = self.clipboard.due_in() {
-            ctx.request_repaint_after(due + Duration::from_millis(50));
-        }
         self.shortcuts(&ctx);
-        self.watch_activity(&ctx);
         if self
             .copied
             .as_ref()
@@ -777,4 +801,59 @@ pub(crate) fn ensure_backup_dir(folder: &AppFolder) -> PathBuf {
 /// The name of the vault's folder, for the options page.
 pub(crate) fn data_dir_text(folder: &AppFolder, config: &Config) -> String {
     folder.data_dir(config).display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, RawInput, ViewportId};
+
+    fn unlocked(name: &str, ctx: &Context) -> MimiApp {
+        let folder = std::env::temp_dir().join(format!("mimi-app-{name}-{}", std::process::id()));
+        let folder = AppFolder::at(&folder);
+        crate::screenshot::seed(&folder);
+        let mut app = MimiApp::new(ctx, folder);
+        let vault = app.vault.as_mut().unwrap();
+        vault.unlock(crate::screenshot::DEMO_PASSWORD).unwrap();
+        app
+    }
+
+    fn window(minimized: bool, occluded: bool) -> RawInput {
+        let mut input = RawInput::default();
+        let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+        root.minimized = Some(minimized);
+        root.occluded = Some(occluded);
+        input
+    }
+
+    /// A call as eframe makes it for a window it is not drawing.
+    fn hidden(app: &mut MimiApp, ctx: &Context, input: &RawInput) {
+        let _ = ctx.run_logic(input, |ctx| app.background(ctx));
+    }
+
+    #[test]
+    fn locks_when_minimized_though_nothing_is_drawn() {
+        let ctx = Context::default();
+        let mut app = unlocked("minimize", &ctx);
+        hidden(&mut app, &ctx, &window(false, true));
+        assert!(app.is_unlocked());
+        hidden(&mut app, &ctx, &window(true, false));
+        assert!(!app.is_unlocked());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn input_from_before_the_window_was_covered_is_not_activity() {
+        let ctx = Context::default();
+        let mut app = unlocked("idle", &ctx);
+        let mut shown = window(false, false);
+        shown.events.push(Event::PointerMoved(egui::pos2(1.0, 1.0)));
+        let mut output = ctx.run_ui(shown, |ui| app.background(ui.ctx()));
+        output.textures_delta.clear();
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(3600));
+        app.last_activity = long_ago.unwrap();
+        hidden(&mut app, &ctx, &window(false, true));
+        assert!(!app.is_unlocked());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
 }

@@ -51,6 +51,11 @@ impl Splash {
         }
     }
 
+    /// Whether the splash is over (or there was none).
+    pub(crate) fn is_over(&self) -> bool {
+        self.done
+    }
+
     /// Shows the splash in a small window of its own, centred on the monitor, while the
     /// program's window is hidden, and shows the program when it is over. Returns `true` while
     /// it is still showing.

@@ -56,15 +56,17 @@ fn main() -> eframe::Result {
         eprintln!("Mimi could not find a folder for its files. Give one with --data <folder>.");
         std::process::exit(2);
     };
-    // A second copy would write to the same vault; it stops here. (A screenshot run uses a
-    // scratch folder of its own and may run beside a real one.)
+    // A second copy would write to the same vault; it asks the first to show itself and stops
+    // here. (A screenshot run uses a scratch folder of its own and may run beside a real one.)
     let only_copy = if shot.is_some() {
         None
     } else {
         instance::claim(folder.path())
     };
     if shot.is_none() && only_copy.is_none() {
-        eprintln!("Mimi is already running.");
+        if let Err(e) = instance::ask_to_show(folder.path()) {
+            eprintln!("Mimi is already running, and could not be asked to show itself: {e}");
+        }
         return Ok(());
     }
     let size = shot.as_ref().map_or([900.0, 800.0], screenshot::Shot::size);
@@ -89,8 +91,13 @@ fn main() -> eframe::Result {
             Ok(Box::new(match shot {
                 Some(s) => app::MimiApp::for_screenshot(cc, s),
                 None => {
-                    let mut app = app::MimiApp::new(cc, folder);
+                    let mut app = app::MimiApp::new(&cc.egui_ctx, folder);
                     app.splash = splash::Splash::new();
+                    let ctx = cc.egui_ctx.clone();
+                    app.show_requests = Some(instance::ShowRequests::watch(
+                        app.folder.path(),
+                        move || ctx.request_repaint_of(egui::ViewportId::ROOT),
+                    ));
                     if let Some(report) = &after_update {
                         app.report_update(report);
                     }

@@ -16,8 +16,7 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
 
 ## Open work
 
-- Focusing the first window when a second copy is started.
-  A second copy currently prints "already running" and exits (`instance.rs`).
+- A second copy asks the first to come forward (`instance.rs`, `mimi.show`).
 - Print: the page is never written to a file. `print.rs` serves it once on a random 127.0.0.1 address
   (long random path, Host checked, wiped after serving, dropped after 60 s or on lock) and the default
   browser shows and prints it.
@@ -66,6 +65,8 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
 
 ## Traps
 
+- eframe does not call `ui` for a minimized or covered window, only `logic`. Locks, the clipboard
+  clear and jobs belong in `MimiApp::background`; input there is stale while the window is hidden.
 - Vault format 1 is backed up once to `vault.enc.v1.bak` and rewritten as format 2 on unlock.
 - The AAD is `mimi-vault|2|scrypt|N|r|p|<salt b64>`; export files use PBKDF2 and no AAD.
 - Export trims the password; import does not (as MimiDesktop).

@@ -47,7 +47,7 @@ const GUIDE: &[Section] = &[
              before it locks itself.",
             "After five wrong passwords in a row, Mimi refuses further tries for five minutes. \
              Only one copy of Mimi can run at a time, so that two copies cannot overwrite each \
-             other's changes.",
+             other's changes. Starting it again brings the open window forward.",
             "Locking wipes the decrypted secrets from the window, cancels anything waiting to be \
              printed and clears a password you copied.",
         ],
