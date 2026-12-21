@@ -12,7 +12,7 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
   (`tests/compat.rs`), and Mimi's output opens in MimiDesktop's code (`tools/compat.mjs check`).
 - `mimi-app`: all screens and flows written and compiled; checked by `--screenshot` only, **not yet
   used by hand for a long time**. Expect rough edges.
-- Repo setup copied from Dunbrec. No git repository has been initialised here yet.
+- Repo setup copied from Dunbrec.
 
 ## Open work
 
@@ -23,9 +23,8 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
 - User guide: `guide.rs` (Help > User guide, F1), in the style of Dunbrec's. Keep it, `docs.rs` and the
   README in step with behaviour changes. Dunbrec's tour is not ported.
 - Dunbrec's guide/tour, updater and docs images are not ported (not in MimiDesktop).
-- `Cargo.lock` is pinned to older crates in places (aes-gcm 0.10, rand 0.9): newer majors exist;
-  upgrade deliberately and re-run the compatibility tests. `cargo deny` passes (chrono replaced by
-  jiff, zip 9, MPL-2.0 allowed for option-ext only).
+- Dependencies are on their latest majors (egui/eframe 0.38, egui-phosphor 0.15, rfd 0.18, dirs 7,
+  base64 0.23, and the crypto crates). `cargo deny` passes (chrono replaced by jiff, zip 9, MPL-2.0 allowed for option-ext only).
 
 ## Decisions (do not re-litigate)
 
