@@ -172,3 +172,140 @@ impl MimiApp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::PendingRestore;
+    use crate::app::testing::{finish_job, unlocked_app, vault_bytes};
+    use crate::screenshot::DEMO_PASSWORD;
+
+    /// An app with a restore waiting for the password: what it would write is `NEW`, so that
+    /// "it ran" can be seen in the vault file.
+    const NEW: &[u8] = b"the restored vault";
+
+    fn waiting(name: &str, ctx: &Context) -> MimiApp {
+        let mut app = unlocked_app(name, ctx);
+        let dir = app.folder.data_dir(&app.config);
+        app.pending_restore = Some(PendingRestore {
+            vault: NEW.to_vec(),
+            config: None,
+            current: dir.clone(),
+            backup: dir,
+            chosen: Some(false),
+        });
+        app.require_password(Action::Restore);
+        app
+    }
+
+    fn answer(app: &mut MimiApp, ctx: &Context, password: &str) {
+        app.reauth.as_mut().unwrap().password = password.to_owned();
+        app.submit_reauth(ctx);
+        finish_job(app, ctx);
+    }
+
+    fn done_with(app: MimiApp) {
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn a_wrong_password_runs_nothing_and_a_right_one_runs_it() {
+        let ctx = Context::default();
+        let mut app = waiting("reauth-gate", &ctx);
+        let before = vault_bytes(&app);
+
+        answer(&mut app, &ctx, "not the master password");
+        let form = app.reauth.as_ref().expect("still asking");
+        assert_eq!(form.error, "Invalid Password");
+        assert!(form.password.is_empty(), "the wrong guess was wiped");
+        assert!(!form.busy);
+        assert_eq!(vault_bytes(&app), before, "the vault was not touched");
+        assert!(
+            app.pending_restore.is_some(),
+            "the restore is still waiting"
+        );
+
+        answer(&mut app, &ctx, DEMO_PASSWORD);
+        assert!(app.reauth.is_none());
+        assert_eq!(vault_bytes(&app), NEW, "now it ran");
+        assert!(!app.is_unlocked(), "and the window is locked again");
+        done_with(app);
+    }
+
+    #[test]
+    fn an_empty_password_is_not_even_tried() {
+        let ctx = Context::default();
+        let mut app = waiting("reauth-empty", &ctx);
+        app.reauth.as_mut().unwrap().password.clear();
+        app.submit_reauth(&ctx);
+        assert!(app.job.is_none(), "no key was derived");
+        assert_eq!(
+            app.reauth.as_ref().unwrap().error,
+            "Enter your master password."
+        );
+        done_with(app);
+    }
+
+    #[test]
+    fn five_wrong_passwords_lock_the_question_out_for_the_right_one_too() {
+        let ctx = Context::default();
+        let mut app = waiting("reauth-lockout", &ctx);
+        let before = vault_bytes(&app);
+        for _ in 0..mimi_core::lockout::MAX_FAILED_ATTEMPTS {
+            answer(&mut app, &ctx, "not the master password");
+        }
+        assert_eq!(
+            app.reauth.as_ref().unwrap().error,
+            mimi_core::lockout::LOCKED_OUT_MESSAGE
+        );
+        // The right password is refused while locked out, and nothing is run.
+        app.reauth.as_mut().unwrap().password = DEMO_PASSWORD.to_owned();
+        app.submit_reauth(&ctx);
+        assert!(app.job.is_none());
+        assert_eq!(
+            app.reauth.as_ref().unwrap().error,
+            mimi_core::lockout::LOCKED_OUT_MESSAGE
+        );
+        assert_eq!(vault_bytes(&app), before);
+        done_with(app);
+    }
+
+    /// The one thing that matters most here: export and print are reached only through the
+    /// question. A new caller that skips it fails this test, to be looked at by a person.
+    #[test]
+    fn nothing_but_the_question_starts_an_export_or_a_printout() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push((
+                        path.file_name().unwrap().to_string_lossy().into_owned(),
+                        std::fs::read_to_string(&path).unwrap(),
+                    ));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        assert!(files.len() > 10, "the sources were found");
+        // reauth.rs asks first. screenshot.rs draws the export dialog for `--screenshot`, which
+        // runs over a made-up vault in a scratch folder.
+        let allowed = ["reauth.rs", "screenshot.rs"];
+        for (name, text) in &files {
+            if allowed.contains(&name.as_str()) {
+                continue;
+            }
+            for call in [".start_export(", ".print_selected("] {
+                assert!(
+                    !text.contains(call),
+                    "{name} calls {call} without asking for the master password"
+                );
+            }
+        }
+    }
+}

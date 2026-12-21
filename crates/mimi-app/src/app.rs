@@ -911,6 +911,58 @@ mod tests {
     }
 
     #[test]
+    fn unlocking_needs_the_password_and_five_wrong_ones_lock_the_door() {
+        use super::testing::{finish_job, locked_app};
+        let ctx = Context::default();
+        let mut app = locked_app("unlock-lockout", &ctx);
+        let try_with = |app: &mut MimiApp, password: &str| {
+            app.unlock.password = password.to_owned();
+            app.submit_unlock(&ctx);
+            finish_job(app, &ctx);
+        };
+
+        for attempt in 1..mimi_core::lockout::MAX_FAILED_ATTEMPTS {
+            try_with(&mut app, "not the master password");
+            assert_eq!(app.unlock.error, "Invalid Password", "attempt {attempt}");
+            assert!(!app.is_unlocked());
+        }
+        try_with(&mut app, "not the master password");
+        assert_eq!(app.unlock.error, LOCKED_OUT_MESSAGE);
+
+        // The right password is not tried while locked out, and the vault stays shut.
+        app.unlock.password = crate::screenshot::DEMO_PASSWORD.to_owned();
+        app.submit_unlock(&ctx);
+        assert!(app.job.is_none(), "no key was derived");
+        assert_eq!(app.unlock.error, LOCKED_OUT_MESSAGE);
+        assert!(!app.is_unlocked());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn the_right_password_opens_the_vault_and_clears_the_form() {
+        use super::testing::{finish_job, locked_app};
+        let ctx = Context::default();
+        let mut app = locked_app("unlock-ok", &ctx);
+        assert!(app.has_vault && !app.is_unlocked());
+        app.unlock.password = crate::screenshot::DEMO_PASSWORD.to_owned();
+        app.submit_unlock(&ctx);
+        finish_job(&mut app, &ctx);
+        assert!(app.is_unlocked());
+        let logins = app
+            .secrets()
+            .iter()
+            .filter(|s| s.kind == mimi_core::secret::Kind::Login)
+            .count();
+        assert_eq!(logins, 6, "the made-up vault's logins");
+        assert!(
+            app.unlock.password.is_empty(),
+            "the typed password was wiped"
+        );
+        assert!(app.unlock.error.is_empty());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
     fn a_job_whose_thread_vanished_locks_and_says_so() {
         let ctx = Context::default();
         let mut app = unlocked("lost-job", &ctx);
@@ -945,5 +997,44 @@ mod tests {
         std::fs::write(dir.join("config.json"), br#"{"theme":"light"}"#).unwrap();
         assert!(MimiApp::new(&ctx, AppFolder::at(&dir)).message.is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// What tests of the app have in common.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// An app over a scratch folder with a made-up vault in it, locked.
+    pub(crate) fn locked_app(name: &str, ctx: &Context) -> MimiApp {
+        let dir = std::env::temp_dir().join(format!("mimi-app-{name}-{}", std::process::id()));
+        let folder = AppFolder::at(&dir);
+        crate::screenshot::seed(&folder);
+        MimiApp::new(ctx, folder)
+    }
+
+    /// The same, unlocked.
+    pub(crate) fn unlocked_app(name: &str, ctx: &Context) -> MimiApp {
+        let mut app = locked_app(name, ctx);
+        let vault = app.vault.as_mut().unwrap();
+        vault.unlock(crate::screenshot::DEMO_PASSWORD).unwrap();
+        app
+    }
+
+    /// Lets the job on its thread finish, and takes its outcome as the window would.
+    pub(crate) fn finish_job(app: &mut MimiApp, ctx: &Context) {
+        for _ in 0..1500 {
+            app.poll_job(ctx);
+            if app.job.is_none() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the job did not finish");
+    }
+
+    /// What the vault file holds.
+    pub(crate) fn vault_bytes(app: &MimiApp) -> Vec<u8> {
+        std::fs::read(app.folder.vault_path(&app.config)).unwrap()
     }
 }

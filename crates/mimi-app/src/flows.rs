@@ -525,8 +525,14 @@ impl MimiApp {
         else {
             return;
         };
+        self.restore_from_path(&path);
+    }
+
+    /// Reads the backup at `path` and, if it is sound, sets it up to be restored. Nothing is
+    /// changed yet: that waits for the person's choices and the master password.
+    pub(crate) fn restore_from_path(&mut self, path: &std::path::Path) {
         let fail = |app: &mut Self, text: String| app.backup_status = Some((text, true));
-        let contents = match backup::read(&path) {
+        let contents = match backup::read(path) {
             Ok(b) => b,
             Err(e) => return fail(self, e.to_string()),
         };
@@ -734,5 +740,219 @@ mod tests {
         assert!(!super::looks_shared(Path::new(
             r"C:\Users\a\AppData\Roaming\Mimi"
         )));
+    }
+
+    // ----- restore and import, without the file pickers -----
+
+    use crate::app::testing::{unlocked_app, vault_bytes};
+
+    fn zip_with(app: &MimiApp, name: &str, entries: &[(&[u8], &str)]) -> PathBuf {
+        let dir = app.folder.path().join("zips");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files = Vec::new();
+        for (i, (bytes, in_zip)) in entries.iter().enumerate() {
+            let file = dir.join(format!("{name}-{i}"));
+            std::fs::write(&file, bytes).unwrap();
+            files.push((file, *in_zip));
+        }
+        let zip = dir.join(format!("{name}.zip"));
+        let pairs: Vec<(&std::path::Path, &str)> =
+            files.iter().map(|(f, n)| (f.as_path(), *n)).collect();
+        backup::write(&zip, &pairs).unwrap();
+        zip
+    }
+
+    fn done(app: MimiApp) {
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn a_backup_that_is_not_sound_changes_nothing_and_says_why() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app("restore-bad", &ctx);
+        let before = vault_bytes(&app);
+
+        let not_a_zip = app.folder.path().join("notes.zip");
+        std::fs::write(&not_a_zip, b"this is not a zip").unwrap();
+        let no_vault = zip_with(&app, "no-vault", &[(b"x", "other.txt")]);
+        let not_a_vault = zip_with(&app, "junk", &[(b"MZ garbage, not JSON", "vault.enc")]);
+        let newer = zip_with(
+            &app,
+            "newer",
+            &[(br#"{"version":9,"salt":"AA==","data":"AA=="}"#, "vault.enc")],
+        );
+        let bad_config = {
+            let vault = vault_bytes(&app);
+            zip_with(
+                &app,
+                "bad-config",
+                &[
+                    (&vault, "vault.enc"),
+                    (br#"{"dataPath": 7}"#, "config.json"),
+                ],
+            )
+        };
+
+        for (what, zip, words) in [
+            ("not a zip", not_a_zip, ""),
+            ("no vault", no_vault, "must contain vault.enc"),
+            ("not a vault", not_a_vault, "not a valid Mimi vault"),
+            ("newer", newer, "newer version"),
+            ("bad config", bad_config, "config.json"),
+        ] {
+            app.backup_status = None;
+            app.restore_from_path(&zip);
+            let (text, is_error) = app.backup_status.clone().expect(what);
+            assert!(is_error && text.contains(words), "{what}: {text}");
+            assert!(app.pending_restore.is_none(), "{what}: nothing is waiting");
+            assert_eq!(vault_bytes(&app), before, "{what}: the vault is as it was");
+        }
+        done(app);
+    }
+
+    #[test]
+    fn a_sound_backup_waits_for_the_choice_and_replaces_the_vault_only_then() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app("restore-good", &ctx);
+        let here = app.folder.data_dir(&app.config);
+        let elsewhere = app.folder.path().join("elsewhere");
+        let backed_up = vault_bytes(&app);
+        let config = format!(
+            r#"{{"dataPath":{:?},"theme":"light"}}"#,
+            elsewhere.to_str().unwrap()
+        );
+        let zip = zip_with(
+            &app,
+            "good",
+            &[
+                (&backed_up, "vault.enc"),
+                (config.as_bytes(), "config.json"),
+            ],
+        );
+        // The vault now is a different one.
+        std::fs::write(app.folder.vault_path(&app.config), b"something newer").unwrap();
+
+        app.restore_from_path(&zip);
+        let pending = app
+            .pending_restore
+            .as_ref()
+            .expect("waiting for the choice");
+        assert_eq!(pending.current, here);
+        assert_eq!(
+            pending.backup, elsewhere,
+            "the folder the backup was made with"
+        );
+        assert_eq!(pending.chosen, None);
+        assert_eq!(
+            std::fs::read(app.folder.vault_path(&app.config)).unwrap(),
+            b"something newer",
+            "nothing is replaced before the password"
+        );
+
+        // Choosing the backup's own folder, and confirming.
+        app.finish_restore(true);
+        assert_eq!(
+            std::fs::read(elsewhere.join("vault.enc")).unwrap(),
+            backed_up
+        );
+        assert!(!elsewhere.join("vault.enc.tmp").exists());
+        assert_eq!(app.config.data_path(), Some(elsewhere));
+        let saved = std::fs::read_to_string(app.folder.config_path()).unwrap();
+        assert!(
+            saved.contains("elsewhere") && saved.contains("light"),
+            "{saved}"
+        );
+        assert!(!app.is_unlocked());
+        done(app);
+    }
+
+    fn login(name: &str, url: &str, password: &str, comments: &str) -> Imported {
+        Imported {
+            name: name.into(),
+            fields: mimi_core::secret::Fields {
+                url: url.into(),
+                username: "me".into(),
+                password: password.into(),
+                comments: comments.into(),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn an_import_adds_the_new_and_asks_about_the_matching() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app("import-conflicts", &ctx);
+        let before = app.secrets().len();
+        // "GitHub" at its URL is in the made-up vault already.
+        let items = vec![
+            login("Brand new", "https://new.example", "pw-new", ""),
+            login(
+                "github",
+                " https://GITHUB.com ",
+                "pw-imported",
+                "from the file",
+            ),
+        ];
+        app.apply_imported(ExportKind::Logins, items);
+
+        assert_eq!(
+            app.secrets().len(),
+            before + 1,
+            "only the new one was added"
+        );
+        assert!(app.secrets().iter().any(|s| s.name == "Brand new"));
+        let conflicts = app.conflicts.as_ref().expect("asks about the match");
+        assert_eq!(conflicts.items.len(), 1);
+        let github = app.secrets().iter().find(|s| s.name == "GitHub").unwrap();
+        assert_eq!(conflicts.items[0].existing_id, github.id);
+        assert_eq!(
+            github.text("password"),
+            "correct-horse-battery",
+            "not changed yet"
+        );
+        done(app);
+    }
+
+    #[test]
+    fn merging_takes_only_the_entries_that_were_ticked() {
+        let ctx = egui::Context::default();
+        let mut app = unlocked_app("import-merge", &ctx);
+        let find = |app: &MimiApp, name: &str| {
+            app.secrets()
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap()
+                .clone()
+        };
+        let (github, gmail) = (find(&app, "GitHub"), find(&app, "Gmail"));
+        let conflict = |secret: &Secret, chosen: bool| Conflict {
+            imported: login(
+                &secret.name,
+                secret.text("url"),
+                "pw-imported",
+                "from the file",
+            ),
+            existing_id: secret.id.clone(),
+            chosen,
+        };
+        app.merge_imported(
+            &Kind::Login,
+            vec![conflict(&github, true), conflict(&gmail, false)],
+        );
+
+        let (github, gmail) = (find(&app, "GitHub"), find(&app, "Gmail"));
+        // What is imported wins where it has text, and comments are joined.
+        assert_eq!(github.text("password"), "pw-imported");
+        assert_eq!(
+            github.text("comments"),
+            "Made up for the picture.\nfrom the file"
+        );
+        assert_eq!(
+            gmail.text("password"),
+            "correct-horse-battery",
+            "not ticked, not merged"
+        );
+        done(app);
     }
 }

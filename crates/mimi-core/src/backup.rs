@@ -140,4 +140,112 @@ mod tests {
         assert!(n.starts_with("backup-") && n.ends_with(".zip"));
         assert_eq!(n.len(), "backup-2026-12-21T09-30-00.zip".len());
     }
+
+    /// A zip made by hand, entry by entry, as a stranger could make one.
+    fn zip_of(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        for (name, bytes) in entries {
+            zip.start_file(*name, options).unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn only_the_two_known_names_are_taken_and_nothing_chooses_a_path() {
+        let dir = temp_dir();
+        let z = dir.join("b.zip");
+        zip_of(
+            &z,
+            &[
+                ("../vault.enc", b"up"),
+                ("sub/vault.enc", b"down"),
+                ("/vault.enc", b"root"),
+                ("..\\vault.enc", b"back"),
+                ("C:\\vault.enc", b"drive"),
+                ("Vault.enc", b"case"),
+                ("vault.enc.tmp", b"tmp"),
+                ("config.json/", b"dir"),
+                ("vault.enc", b"the real one"),
+            ],
+        );
+        let b = read(&z).unwrap();
+        assert_eq!(b.vault.as_deref(), Some(&b"the real one"[..]));
+        assert!(b.config.is_none());
+        // Reading wrote nothing anywhere.
+        let names: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["b.zip"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_over_its_limit_is_refused_and_one_at_the_limit_is_not() {
+        let dir = temp_dir();
+        let z = dir.join("b.zip");
+        let at_limit = vec![b'{'; MAX_CONFIG_BYTES as usize];
+        zip_of(&z, &[("config.json", &at_limit)]);
+        assert_eq!(read(&z).unwrap().config.unwrap().len(), at_limit.len());
+
+        // One byte more: zeros, so the zip itself is tiny, as a zip bomb's would be.
+        let over = vec![0u8; MAX_CONFIG_BYTES as usize + 1];
+        zip_of(&z, &[("config.json", &over)]);
+        let refused = read(&z).unwrap_err().to_string();
+        assert!(
+            refused.contains("config.json") && refused.contains("too large"),
+            "{refused}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_is_not_a_zip_is_refused_in_words() {
+        let dir = temp_dir();
+        let z = dir.join("b.zip");
+        for (what, bytes) in [
+            ("empty", &b""[..]),
+            ("text", b"this is not a zip file"),
+            ("cut off", &b"PK\x03\x04 and then nothing"[..]),
+        ] {
+            std::fs::write(&z, bytes).unwrap();
+            assert!(read(&z).is_err(), "{what}");
+        }
+        assert!(read(&dir.join("missing.zip")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Windows only: holding a file open without sharing is what makes reading it fail.
+    #[cfg(windows)]
+    #[test]
+    fn a_backup_that_fails_half_way_leaves_the_earlier_one_intact() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = temp_dir();
+        let (good, locked, z) = (dir.join("good"), dir.join("locked"), dir.join("b.zip"));
+        std::fs::write(&good, b"vault bytes").unwrap();
+        std::fs::write(&locked, b"config bytes").unwrap();
+        write(&z, &[(&good, "vault.enc")]).unwrap();
+        let earlier = std::fs::read(&z).unwrap();
+
+        let _held = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+        assert!(write(&z, &[(&good, "vault.enc"), (&locked, "config.json")]).is_err());
+        assert_eq!(
+            std::fs::read(&z).unwrap(),
+            earlier,
+            "the earlier backup is intact"
+        );
+        assert!(
+            !crate::atomic::temp_path(&z).exists(),
+            "no half-made zip is left"
+        );
+        drop(_held);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }
