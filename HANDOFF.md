@@ -23,6 +23,11 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
 - User guide: `guide.rs` (Help > User guide, F1), in the style of Dunbrec's. Keep it, `docs.rs` and the
   README in step with behaviour changes. Dunbrec's tour is not ported.
 - Dunbrec's guide/tour, updater and docs images are not ported (not in MimiDesktop).
+- The 2.1.0 audit (`docs/audit/`, gitignored) is worked through: all High and Medium findings and
+  L1-L7, L9 and L10 are fixed or accepted. Left: coverage gate in CI, `cargo fuzz` targets, typed
+  zeroizing secrets in place of `serde_json::Value` (full fix for M3), tests for the editor, options and
+  list screens. Property tests: `crates/mimi-core/tests/properties.rs` (the encrypted-export one is
+  `#[ignore]`d: slow) and in `mimi-app` (`Version::parse`, update URL and checksum checks).
 - Dependencies are on their latest majors (egui/eframe 0.38, egui-phosphor 0.15, rfd 0.18, dirs 7,
   base64 0.23, and the crypto crates). `cargo deny` passes (chrono replaced by jiff, zip 9, MPL-2.0 allowed for option-ext only).
 

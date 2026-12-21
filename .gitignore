@@ -8,3 +8,6 @@
 # Test projects made with the app while developing
 /projects/
 /Projects/
+
+# Audit reports: not for publication
+/docs/audit/
