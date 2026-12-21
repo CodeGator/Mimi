@@ -43,6 +43,60 @@ fn header_aad(version: i64, kdf: Kdf, salt: &[u8]) -> Vec<u8> {
     .into_bytes()
 }
 
+/// What a vault file's header says, once checked.
+struct Header {
+    version: i64,
+    salt: Vec<u8>,
+    data: Vec<u8>,
+    kdf: Kdf,
+}
+
+/// Reads and checks a vault file's header, without the password: that it is JSON of a version this
+/// program reads, with a salt and data that decode and are long enough, and a key derivation within
+/// the bounds.
+fn parse_header(raw: &[u8]) -> Result<Header> {
+    let header: Value = serde_json::from_slice(raw).map_err(|_| Error::InvalidFormat)?;
+    let version = header
+        .get("version")
+        .and_then(Value::as_f64)
+        .map_or(1, |f| f as i64);
+    if version > VAULT_VERSION {
+        return Err(Error::NewerVersion);
+    }
+    if version != VAULT_VERSION && version != LEGACY_VAULT_VERSION {
+        return Err(Error::InvalidFormat);
+    }
+    let b64 = |k: &str| {
+        header
+            .get(k)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| B64.decode(s).ok())
+            .ok_or(Error::InvalidFormat)
+    };
+    let salt = b64("salt")?;
+    let data = b64("data")?;
+    if salt.len() != crypto::SALT_LENGTH || data.len() < crypto::IV_LENGTH + crypto::TAG_LENGTH {
+        return Err(Error::InvalidFormat);
+    }
+    let kdf = if version == LEGACY_VAULT_VERSION {
+        Kdf::Pbkdf2
+    } else {
+        let k = header.get("kdf").ok_or(Error::InvalidFormat)?;
+        if k.get("name").and_then(Value::as_str) != Some("scrypt") {
+            return Err(Error::InvalidFormat);
+        }
+        let num = |f: &str| k.get(f).and_then(Value::as_u64).ok_or(Error::InvalidFormat);
+        Kdf::from_header(num("N")?, num("r")?, num("p")?)?
+    };
+    Ok(Header {
+        version,
+        salt,
+        data,
+        kdf,
+    })
+}
+
 /// What an unlock did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Unlocked {
@@ -114,6 +168,17 @@ impl Vault {
         Some(FileInfo { version })
     }
 
+    /// Checks that bytes look like a vault file of this program's formats, without the password: a
+    /// restore uses it so that a damaged or foreign file cannot replace a working vault. It cannot
+    /// tell whether the password opens it.
+    ///
+    /// # Errors
+    /// [`Error::InvalidFormat`] if it is not a vault file, [`Error::NewerVersion`] if a later
+    /// version of the program wrote it.
+    pub fn check_file_bytes(raw: &[u8]) -> Result<FileInfo> {
+        parse_header(raw).map(|h| FileInfo { version: h.version })
+    }
+
     /// The payload's serialization version, known only while unlocked.
     pub fn data_version(&self) -> Option<i64> {
         self.open.as_ref().map(|o| o.data_version)
@@ -136,38 +201,13 @@ impl Vault {
             Err(e) => return Err(e.into()),
         };
         self.open = None;
-        let header: Value = serde_json::from_slice(&raw).map_err(|_| Error::InvalidFormat)?;
-        let version = header
-            .get("version")
-            .and_then(Value::as_f64)
-            .map_or(1, |f| f as i64);
-        if version > VAULT_VERSION {
-            return Err(Error::NewerVersion);
-        }
-        let b64 = |k: &str| {
-            header
-                .get(k)
-                .and_then(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .and_then(|s| B64.decode(s).ok())
-                .ok_or(Error::InvalidFormat)
-        };
-        if version != VAULT_VERSION && version != LEGACY_VAULT_VERSION {
-            return Err(Error::InvalidFormat);
-        }
-        let salt = b64("salt")?;
-        let data = b64("data")?;
+        let Header {
+            version,
+            salt,
+            data,
+            kdf,
+        } = parse_header(&raw)?;
         let legacy = version == LEGACY_VAULT_VERSION;
-        let kdf = if legacy {
-            Kdf::Pbkdf2
-        } else {
-            let k = header.get("kdf").ok_or(Error::InvalidFormat)?;
-            if k.get("name").and_then(Value::as_str) != Some("scrypt") {
-                return Err(Error::InvalidFormat);
-            }
-            let num = |f: &str| k.get(f).and_then(Value::as_u64).ok_or(Error::InvalidFormat);
-            Kdf::from_header(num("N")?, num("r")?, num("p")?)?
-        };
         let aad = (!legacy).then(|| header_aad(version, kdf, &salt));
         let key = crypto::derive_key(password, &salt, kdf)?;
         let plaintext = crypto::decrypt(&key, &data, aad.as_deref())?;
@@ -697,6 +737,69 @@ mod tests {
         v.lock();
         v.unlock("legacy password").unwrap();
         assert_eq!(v.secrets().unwrap().len(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_checked_without_its_password() {
+        let (dir, mut v) = temp_vault("check");
+        v.unlock("a fine, longer passphrase").unwrap();
+        v.create_secret(Kind::Note, "one", &Fields::default())
+            .unwrap();
+        let good = fs::read(v.path()).unwrap();
+        assert_eq!(
+            Vault::check_file_bytes(&good).unwrap(),
+            FileInfo { version: 2 }
+        );
+
+        // What a damaged or foreign file looks like.
+        for (what, bytes) in [
+            ("empty", Vec::new()),
+            ("not JSON", b"PK\x03\x04 a zip, not a vault".to_vec()),
+            ("cut short", good[..good.len() / 2].to_vec()),
+            ("JSON of another kind", br#"{"hello":"world"}"#.to_vec()),
+        ] {
+            assert!(
+                matches!(Vault::check_file_bytes(&bytes), Err(Error::InvalidFormat)),
+                "{what} is refused"
+            );
+        }
+
+        // Pieces of a real header, each made wrong in turn.
+        let header: Value = serde_json::from_slice(&good).unwrap();
+        let wrong = |edit: &dyn Fn(&mut Value)| {
+            let mut h = header.clone();
+            edit(&mut h);
+            Vault::check_file_bytes(h.to_string().as_bytes())
+        };
+        assert!(matches!(
+            wrong(&|h| h["salt"] = json!(B64.encode([1u8; 8]))),
+            Err(Error::InvalidFormat)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["data"] = json!(B64.encode([1u8; 8]))),
+            Err(Error::InvalidFormat)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["data"] = json!("not base64!")),
+            Err(Error::InvalidFormat)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["kdf"]["N"] = json!(1u64 << 30)),
+            Err(Error::InvalidFormat)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["kdf"]["name"] = json!("argon2")),
+            Err(Error::InvalidFormat)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["version"] = json!(3)),
+            Err(Error::NewerVersion)
+        ));
+        assert!(matches!(
+            wrong(&|h| h["version"] = json!(0)),
+            Err(Error::InvalidFormat)
+        ));
         fs::remove_dir_all(dir).unwrap();
     }
 }

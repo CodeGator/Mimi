@@ -82,6 +82,18 @@ fn a_vault_mimi_has_saved_still_opens_and_keeps_its_secrets() {
 }
 
 #[test]
+fn vault_files_written_by_mimidesktop_pass_the_restore_check() {
+    for (name, version) in [("vault-v1.enc", 1), ("vault-v2.enc", 2)] {
+        let bytes = fs::read(fixture(name)).unwrap();
+        assert_eq!(
+            Vault::check_file_bytes(&bytes).unwrap().version,
+            version,
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn opens_a_format_1_vault_upgrades_it_and_keeps_a_copy() {
     let (dir, path) = scratch_copy("vault-v1.enc");
     let original = fs::read(&path).unwrap();

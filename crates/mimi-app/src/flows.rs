@@ -7,6 +7,7 @@ use egui::{Context, RichText};
 use mimi_core::config::{Config, VAULT_FILE, same_directory};
 use mimi_core::exchange::{self, ExportKind, ImportError, Imported, Read};
 use mimi_core::secret::{Kind, Secret};
+use mimi_core::vault::Vault;
 use mimi_core::{backup, lastpass, merge};
 use zeroize::Zeroize;
 
@@ -527,6 +528,16 @@ impl MimiApp {
         let Some(vault) = contents.vault else {
             return fail(self, "Backup file must contain vault.enc".to_owned());
         };
+        // A file that is not a vault must not get as far as replacing one.
+        if let Err(e) = Vault::check_file_bytes(&vault) {
+            let why = match e {
+                mimi_core::Error::NewerVersion => e.to_string(),
+                _ => "The vault.enc in this backup is not a valid Mimi vault, so nothing was \
+                      restored. Your current vault was not changed."
+                    .to_owned(),
+            };
+            return fail(self, why);
+        }
         // Everything is decided before anything is changed, so that Cancel leaves all as it was.
         let current = self.folder.data_dir(&self.config);
         let restored = match contents
