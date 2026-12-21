@@ -88,12 +88,22 @@ impl ExportKind {
 }
 
 /// An entry read from an import file or a CSV.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Imported {
     /// Its name.
     pub name: String,
     /// Its fields (an API key's key is in `key`).
     pub fields: Fields,
+}
+
+impl std::fmt::Debug for Imported {
+    /// Never shows what was read: the fields are redacted, and so is the name.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Imported")
+            .field("name", &secret::redacted(&self.name))
+            .field("fields", &self.fields)
+            .finish()
+    }
 }
 
 impl Drop for Imported {
@@ -485,5 +495,27 @@ mod tests {
                 .to_string()
                 .contains("missing serialization version")
         );
+    }
+
+    #[test]
+    fn debug_output_of_what_was_read_hides_it() {
+        let text = export(
+            ExportKind::Logins,
+            &[&login("Private Bank", "hunter2-the-password")],
+            None,
+        )
+        .unwrap();
+        let read = read(&text, ExportKind::Logins).unwrap();
+        let shown = format!("{read:?}");
+        assert!(shown.contains("Items"), "{shown}");
+        for hidden in ["Private Bank", "hunter2", "https://x", "me"] {
+            // "me" is a short word: look for it as the whole value only.
+            let found = if hidden == "me" {
+                shown.contains("\"me\"")
+            } else {
+                shown.contains(hidden)
+            };
+            assert!(!found, "{hidden} was printed: {shown}");
+        }
     }
 }

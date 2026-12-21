@@ -68,9 +68,20 @@ impl Kind {
     }
 }
 
+/// What `{:?}` shows in place of a text that must not be printed: whether there is one, not what it
+/// is. A `Debug` that printed passwords would put them in a log, a panic message or the output of
+/// a failed `assert_eq!` the first time somebody wrote `{:?}`.
+pub(crate) fn redacted(text: &str) -> &'static str {
+    if text.is_empty() {
+        "<empty>"
+    } else {
+        "<redacted>"
+    }
+}
+
 /// The fields a person edits, all as text. Each kind uses its own: a login the first four, a note
 /// `note`, an API key `key`, `comments` and `expires_on`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Fields {
     /// Web address (login).
     pub url: String,
@@ -88,6 +99,21 @@ pub struct Fields {
     pub expires_on: String,
 }
 
+impl std::fmt::Debug for Fields {
+    /// Shows which fields are filled in, never what is in them.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Fields")
+            .field("url", &redacted(&self.url))
+            .field("username", &redacted(&self.username))
+            .field("password", &redacted(&self.password))
+            .field("comments", &redacted(&self.comments))
+            .field("note", &redacted(&self.note))
+            .field("key", &redacted(&self.key))
+            .field("expires_on", &redacted(&self.expires_on))
+            .finish()
+    }
+}
+
 impl zeroize::Zeroize for Fields {
     /// Wipes every field. (Not `ZeroizeOnDrop`: `Fields` is built with `..Fields::default()`, which
     /// a type with a destructor does not allow. Whoever holds the fields wipes them.)
@@ -103,7 +129,7 @@ impl zeroize::Zeroize for Fields {
 }
 
 /// One secret.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Secret {
     /// Unique id (a UUID).
     pub id: String,
@@ -116,6 +142,23 @@ pub struct Secret {
     /// When it last changed, in milliseconds since 1970.
     pub updated_at: i64,
     data: Map<String, Value>,
+}
+
+impl std::fmt::Debug for Secret {
+    /// Shows what identifies it and when it changed; neither its name nor its fields.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Secret")
+            .field("id", &self.id)
+            .field("name", &redacted(&self.name))
+            .field("kind", &self.kind)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .field(
+                "data",
+                &format_args!("<{} fields, redacted>", self.data.len()),
+            )
+            .finish()
+    }
 }
 
 impl Drop for Secret {
@@ -341,5 +384,39 @@ mod tests {
         };
         f.zeroize();
         assert_eq!(f, Fields::default());
+    }
+
+    #[test]
+    fn debug_output_never_holds_what_is_in_a_secret() {
+        let fields = Fields {
+            url: "https://bank.example".into(),
+            username: "marty-the-user".into(),
+            password: "hunter2-the-password".into(),
+            comments: "the-comment".into(),
+            note: "the-private-note".into(),
+            key: "sk-the-api-key".into(),
+            expires_on: String::new(),
+        };
+        let secret = Secret::new(Kind::Login, "My Bank Name", &fields);
+        let shown = format!("{fields:?} {secret:?} {:?}", Some(&secret));
+        for hidden in [
+            "bank.example",
+            "marty-the-user",
+            "hunter2",
+            "the-comment",
+            "the-private-note",
+            "sk-the-api-key",
+            "My Bank Name",
+        ] {
+            assert!(!shown.contains(hidden), "{hidden} was printed: {shown}");
+        }
+        // What helps to tell them apart is still there.
+        assert!(shown.contains(&secret.id) && shown.contains("Login"));
+        assert!(
+            shown.contains("password: \"<redacted>\"") || shown.contains("password: <redacted>")
+        );
+        assert!(shown.contains("expires_on: \"<empty>\"") || shown.contains("expires_on: <empty>"));
+        // And it is still comparable: only the printing changed.
+        assert_eq!(fields, fields.clone());
     }
 }
