@@ -60,7 +60,7 @@ Current version branch: `2.1.0` (unreleased). Releases follow "Release to GitHub
   only wrong passwords count toward the lockout; changing the data location never overwrites a
   vault already in the target folder; import/export errors show on the vault screen; a Regenerate
   button in the generator; unbiased random generation; API key expiry is a validated YYYY-MM-DD
-  text field.
+  text field; merging an import never trims a password or key (MimiDesktop does); the LastPass reader keeps spaces inside a quoted cell.
 
 ## Traps
 

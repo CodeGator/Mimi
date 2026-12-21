@@ -1,29 +1,46 @@
 //! Reading a LastPass CSV export. Only logins are taken; secure notes are skipped.
 //!
 //! This follows MimiDesktop's reader, which reads line by line: a field that holds a line break
-//! is not supported, and a doubled quote inside quotes is dropped.
+//! is not supported, and a doubled quote inside quotes is dropped. Unlike MimiDesktop it keeps
+//! the spaces inside a quoted cell, so a password with spaces at its ends survives.
 
 use crate::exchange::Imported;
 use crate::secret::Fields;
 use zeroize::Zeroize;
 
 /// Splits one CSV line. A quote turns "inside quotes" on and off; commas inside quotes stay.
+/// Spaces around a cell are dropped, except those inside quotes: `" pw "` is meant as written.
 fn parse_line(line: &str) -> Vec<String> {
+    fn end_cell(cur: &mut String, kept: &mut usize, out: &mut Vec<String>) {
+        cur.truncate(*kept);
+        out.push(cur.clone());
+        cur.zeroize();
+        *kept = 0;
+    }
     let mut out = Vec::new();
     let mut cur = String::new();
+    // How much of `cur` is not trailing space outside quotes.
+    let mut kept = 0;
     let mut in_quotes = false;
     for c in line.chars() {
         match c {
-            '"' => in_quotes = !in_quotes,
-            ',' if !in_quotes => {
-                out.push(cur.trim().to_owned());
-                cur.zeroize();
+            '"' => {
+                in_quotes = !in_quotes;
+                kept = cur.len();
             }
-            _ => cur.push(c),
+            ',' if !in_quotes => end_cell(&mut cur, &mut kept, &mut out),
+            c if !in_quotes && c.is_whitespace() => {
+                if !cur.is_empty() {
+                    cur.push(c);
+                }
+            }
+            c => {
+                cur.push(c);
+                kept = cur.len();
+            }
         }
     }
-    out.push(cur.trim().to_owned());
-    cur.zeroize();
+    end_cell(&mut cur, &mut kept, &mut out);
     out
 }
 
@@ -46,8 +63,7 @@ pub fn parse(content: &str) -> Vec<Imported> {
     let name_col = index_of("name")
         .or_else(|| index_of("title"))
         .unwrap_or(if totp_at == Some(3) { 5 } else { 4 });
-    let get =
-        |row: &[String], i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
+    let get = |row: &[String], i: usize| row.get(i).cloned().unwrap_or_default();
     let mut logins = Vec::new();
     for line in &lines[1..] {
         let mut row = parse_line(line);
@@ -99,6 +115,16 @@ mod tests {
             l[1].name, "https://b.com",
             "the URL stands in for a missing name"
         );
+    }
+
+    #[test]
+    fn spaces_outside_a_cell_go_but_quoted_ones_stay() {
+        let csv = "url,username,password,extra,name\n https://a.com , me ,\" pw \", x ,N\n";
+        let l = parse(csv);
+        assert_eq!(l[0].fields.url, "https://a.com");
+        assert_eq!(l[0].fields.username, "me");
+        assert_eq!(l[0].fields.password, " pw ");
+        assert_eq!(l[0].fields.comments, "x");
     }
 
     #[test]
