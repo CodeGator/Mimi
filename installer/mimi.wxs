@@ -1,0 +1,79 @@
+﻿<!--
+  Mimi Windows installer (WiX Toolset v4/v5).
+  Built by tools/build-installer.ps1, which passes Version, BinDir,
+  AssetsDir, RootDir and Manufacturer.
+
+  UpgradeCode must never change: it is how Windows recognises a newer
+  Mimi as an upgrade of an installed one.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Mimi"
+           Manufacturer="$(var.Manufacturer)"
+           Version="$(var.Version)"
+           UpgradeCode="7B1D2A64-3E85-4C0F-9A27-5D8E61B3C4F9"
+           Scope="perMachine"
+           Compressed="yes">
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Mimi is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="mimi.ico" SourceFile="$(var.AssetsDir)\mimi.ico" />
+    <Property Id="ARPPRODUCTICON" Value="mimi.ico" />
+
+    <!-- The screens: welcome, folder, confirm. WiX's set also has a licence
+         page, which is stepped over: the MIT licence asks nobody to accept it in order
+         to install. An update from inside Mimi shows none of them. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <UI>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Order="5" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg"
+               Order="5" />
+    </UI>
+
+    <!-- A newer version goes where the installed one is: the folder is written
+         to the registry (below) and read back here, unless one is given on the
+         command line. Mimi does not read it. -->
+    <Property Id="PREVIOUSFOLDER" Secure="yes">
+      <RegistrySearch Id="PreviousFolder" Root="HKLM" Key="Software\CodeGator\Mimi"
+                      Name="InstallFolder" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="INSTALLFOLDER" Value="[PREVIOUSFOLDER]" After="AppSearch"
+                 Sequence="both" Condition="PREVIOUSFOLDER AND NOT INSTALLFOLDER" />
+    <Property Id="INSTALLFOLDER" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Mimi">
+        <Component Id="MainExecutable" Guid="A3F60C2E-94B7-4D18-8E5B-2C7F9D01E6A5">
+          <File Id="MimiExe" Source="$(var.BinDir)\mimi.exe" KeyPath="yes" />
+          <!-- The file association's icon must be an installed file in the
+               same component. -->
+          <File Id="MimiIconFile" Source="$(var.AssetsDir)\mimi.ico" />
+          <RegistryValue Root="HKLM" Key="Software\CodeGator\Mimi" Name="InstallFolder"
+                         Type="string" Value="[INSTALLFOLDER]" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <!-- Start-menu shortcut in its own component, tracked by a per-user
+         registry value (the pattern Windows Installer validation expects). -->
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="Mimi"
+                  Description="Password, note and API key vault"
+                  Target="[INSTALLFOLDER]mimi.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="mimi.ico" />
+        <RegistryValue Root="HKCU" Key="Software\Mimi" Name="StartMenuShortcut"
+                       Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Mimi">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

@@ -1,0 +1,8 @@
+{
+  "format": "mimi-api-keys-export",
+  "exportType": "apiKeys",
+  "serializationVersion": 1,
+  "encrypted": true,
+  "salt_b64": "cGbaCb4/akWE7MIiR0xMv7BTZ8FQofkrQuGd1g0u0Kc=",
+  "data_b64": "E1AiqstB3r7HMxhhZWSIlODc4NgLHmSxRTK1bAFP73RrzYIbF63af5DYeyAH15LIZO8KTer7N/Tcdof04QUsnKwXuGVMJ5YFkB0mffCDaxuwKAmcTQV7Qh/1bi0aSBoC6o+UwWDkZoCjekIQgGy8bGH2p9aHGxYi1/wH1IL4btHEWpefKMDjveZOtO2E9qsT2pzm2mENcjiGxx03EMx0YxZD4+4z1Eol1MeC8u177MwNYKmphWKWBxVzilTRmgYkGXQCW757W7BEUHxtCK8XsJoBe6pGzCYB3vt3gMp0uE3L+QwtyKwsdCUMYu+VAmv2E547eFbKJ2i3vO8fKBTQYrjr8X7S510P5iXVnOqNadVYm0DLZJmTlsl+Gb7TzBqfWZFhfySbeSI18YBGAPQr1CWMKvD6cWITGWec6ZartNaEPsmd9heT7dsU4DmMeIZt4Mjn"
+}

@@ -1,0 +1,5 @@
+* text=auto
+# Made by MimiDesktop's own code: never change a byte of them.
+crates/mimi-core/tests/fixtures/** -text
+*.enc -text
+*.png binary

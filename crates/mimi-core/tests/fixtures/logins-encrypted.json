@@ -1,0 +1,8 @@
+{
+  "format": "mimi-logins-export",
+  "exportType": "logins",
+  "serializationVersion": 1,
+  "encrypted": true,
+  "salt_b64": "M8BFPThbwQ9O1ERNsccwpKewcu0/IPOs03/mXKgewaI=",
+  "data_b64": "Krf52TXQ67RN/X5CQeS1OtIp0tFO/bBJ5KqWkfwMg1Gf8A6OgYjxwL7CG0F7yuif27RGpwi3dBHkG6H/eCSVUECFRcA4PxBCXXyZFvIEelZH2iY0E2/uW1NU889s+fkIOmgp936jGKb/aKxN7n2Li9VJ+daGBRuA1shfFhLHwpdZZe+defEQv8lsPBZVE4SuVKU3LDWfGaUDrlOTP6/GFr1jQmbXCfwV7ydhCVptqaLJ0Zxp/x8Qnf4np5KUUZNTOYrNS5iuTrKvIayjV3RaGDzPquobM4gZ1lf8U6f7o8msQmkw1BCn7SgMDzveCYqglLG/7ieFfTjmJgSbmjLtEF1ZaJYGSCiCGZs6ABEyjujHbBD6tCG/CiMAiBxGTbgBOwNgGnTIPje836sTsrOYKhZFkGmt1lmnrhjZMPEcC4ANpIvdbiUnacJpBaU7C/YRiAW68nspU70KfLCiNJLtTuPIRo6onYNfK5nzRwCwJGnlp8MoSNHT8DmnzUTvlYQs6MSmTcvjaBgcXgSdGZgEuPJMSuYk"
+}

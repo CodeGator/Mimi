@@ -1,0 +1,16 @@
+{
+  "format": "mimi-logins-export",
+  "exportType": "logins",
+  "serializationVersion": 1,
+  "exportedAt": "2026-12-21T15:05:30.646Z",
+  "_notice": "n",
+  "logins": [
+    {
+      "name": "Gmail ✓",
+      "url": "https://mail.example",
+      "username": "me@example.com",
+      "password_b64": "cEBzcyB3w7ZyZCAicSIgXCDinJM=",
+      "comments": "line 1\nline 2"
+    }
+  ]
+}

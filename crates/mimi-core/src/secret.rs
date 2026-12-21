@@ -1,0 +1,309 @@
+//! A secret: a login, a secure note or an API key.
+//!
+//! On disk (serialization version 2) a secret is
+//! `{ id, name, type, data, createdAt, updatedAt }` where `data` holds the fields of that type.
+//! Version 1 kept the fields flat; [`Secret::from_json`] reads both. Fields this program does not
+//! know are kept, so a vault written by a later minor version loses nothing here.
+
+use serde_json::{Map, Value, json};
+
+/// The version of the decrypted vault JSON that this program writes.
+pub const SERIALIZATION_VERSION: i64 = 2;
+
+/// What a secret is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    /// A login: URL, user name, password, comments. Stored as `"password"`.
+    Login,
+    /// A secure note. Stored as `"note"`.
+    Note,
+    /// An API key: key, comments, expiry date. Stored as `"apikey"`.
+    ApiKey,
+    /// A type this program does not know, kept as it is.
+    Other(String),
+}
+
+impl Kind {
+    /// The word written to the file.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Kind::Login => "password",
+            Kind::Note => "note",
+            Kind::ApiKey => "apikey",
+            Kind::Other(s) => s,
+        }
+    }
+
+    fn parse(s: &str) -> Self {
+        match s {
+            "password" => Kind::Login,
+            "note" => Kind::Note,
+            "apikey" => Kind::ApiKey,
+            other => Kind::Other(other.to_owned()),
+        }
+    }
+
+    /// The fields a new secret of this kind starts with.
+    fn default_data(&self) -> Map<String, Value> {
+        let mut m = Map::new();
+        let mut put = |k: &str| {
+            m.insert(k.to_owned(), Value::String(String::new()));
+        };
+        match self {
+            Kind::Login => {
+                put("url");
+                put("username");
+                put("password");
+                put("comments");
+            }
+            Kind::Note => put("note"),
+            Kind::ApiKey => {
+                put("key");
+                put("comments");
+                put("expiresOn");
+            }
+            Kind::Other(_) => {}
+        }
+        m
+    }
+}
+
+/// The fields a person edits, all as text. Each kind uses its own: a login the first four, a note
+/// `note`, an API key `key`, `comments` and `expires_on`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Fields {
+    /// Web address (login).
+    pub url: String,
+    /// User name or email (login).
+    pub username: String,
+    /// Password (login).
+    pub password: String,
+    /// Comments (login and API key).
+    pub comments: String,
+    /// Content (note).
+    pub note: String,
+    /// The key itself (API key).
+    pub key: String,
+    /// Expiry date, `YYYY-MM-DD`, or empty (API key).
+    pub expires_on: String,
+}
+
+/// One secret.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Secret {
+    /// Unique id (a UUID).
+    pub id: String,
+    /// Name shown in lists (the title, for an API key).
+    pub name: String,
+    /// What it is.
+    pub kind: Kind,
+    /// When it was made, in milliseconds since 1970.
+    pub created_at: i64,
+    /// When it last changed, in milliseconds since 1970.
+    pub updated_at: i64,
+    data: Map<String, Value>,
+}
+
+impl Drop for Secret {
+    /// Wipes what was decrypted, as far as Rust can: the text of every field.
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.id.zeroize();
+        self.name.zeroize();
+        wipe_map(&mut self.data);
+    }
+}
+
+fn wipe_map(map: &mut Map<String, Value>) {
+    map.iter_mut().for_each(|(_, v)| wipe_value(v));
+}
+
+fn wipe_value(v: &mut Value) {
+    use zeroize::Zeroize;
+    match v {
+        Value::String(s) => s.zeroize(),
+        Value::Array(a) => a.iter_mut().for_each(wipe_value),
+        Value::Object(o) => wipe_map(o),
+        _ => {}
+    }
+}
+
+/// The time now, in milliseconds since 1970.
+pub fn now_ms() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
+}
+
+impl Secret {
+    /// A new secret of a kind with these fields.
+    pub fn new(kind: Kind, name: &str, fields: &Fields) -> Self {
+        let now = now_ms();
+        let mut s = Secret {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            data: kind.default_data(),
+            kind,
+            created_at: now,
+            updated_at: now,
+        };
+        s.set_fields(fields);
+        s
+    }
+
+    /// A text field of `data`, or "" if absent.
+    pub fn text(&self, key: &str) -> &str {
+        self.data.get(key).and_then(Value::as_str).unwrap_or("")
+    }
+
+    /// The fields as a person edits them.
+    pub fn fields(&self) -> Fields {
+        Fields {
+            url: self.text("url").to_owned(),
+            username: self.text("username").to_owned(),
+            password: self.text("password").to_owned(),
+            comments: self.text("comments").to_owned(),
+            note: self.text("note").to_owned(),
+            key: self.text("key").to_owned(),
+            expires_on: self.text("expiresOn").to_owned(),
+        }
+    }
+
+    /// Writes the fields that belong to this kind. Others are left alone.
+    pub fn set_fields(&mut self, f: &Fields) {
+        let mut put = |k: &str, v: &str| {
+            self.data.insert(k.to_owned(), Value::String(v.to_owned()));
+        };
+        match self.kind {
+            Kind::Login => {
+                put("url", &f.url);
+                put("username", &f.username);
+                put("password", &f.password);
+                put("comments", &f.comments);
+            }
+            Kind::Note => put("note", &f.note),
+            Kind::ApiKey => {
+                put("key", &f.key);
+                put("comments", &f.comments);
+                put("expiresOn", &f.expires_on);
+            }
+            Kind::Other(_) => {}
+        }
+    }
+
+    /// Changes name and fields, and the time of the change.
+    pub fn update(&mut self, name: &str, fields: &Fields) {
+        name.clone_into(&mut self.name);
+        self.set_fields(fields);
+        self.updated_at = now_ms();
+    }
+
+    /// What is written to the vault.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "name": self.name,
+            "type": self.kind.as_str(),
+            "data": self.data,
+            "createdAt": self.created_at,
+            "updatedAt": self.updated_at,
+        })
+    }
+
+    /// Reads a secret of either version. A missing id or time is made up, as MimiDesktop does.
+    pub fn from_json(v: &Value) -> Self {
+        let kind = Kind::parse(v.get("type").and_then(Value::as_str).unwrap_or("password"));
+        let mut data = kind.default_data();
+        let str_of = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_owned);
+        match v.get("data").and_then(Value::as_object) {
+            Some(d) => data.extend(d.iter().map(|(k, x)| (k.clone(), x.clone()))),
+            None => {
+                // Version 1: the fields were beside the name.
+                let mut put = |k: &str, val: Option<String>| {
+                    data.insert(k.to_owned(), Value::String(val.unwrap_or_default()));
+                };
+                match kind {
+                    Kind::Note => put("note", str_of("note")),
+                    Kind::ApiKey => {
+                        put("key", str_of("password"));
+                        put("comments", str_of("comments"));
+                        put("expiresOn", str_of("expiresOn"));
+                    }
+                    Kind::Login => {
+                        put("url", str_of("url"));
+                        put("username", str_of("username"));
+                        put("password", str_of("password"));
+                        put("comments", str_of("comments"));
+                    }
+                    Kind::Other(_) => {}
+                }
+            }
+        }
+        let now = now_ms();
+        let time = |k: &str| {
+            v.get(k)
+                .and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)))
+                .unwrap_or(now)
+        };
+        Secret {
+            id: str_of("id").unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
+            name: str_of("name").unwrap_or_default(),
+            kind,
+            created_at: time("createdAt"),
+            updated_at: time("updatedAt"),
+            data,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_version_1_login_is_lifted_into_data() {
+        let v = json!({"id":"a","name":"Gmail","url":"u","username":"me","password":"pw","comments":"c","createdAt":1,"updatedAt":2});
+        let s = Secret::from_json(&v);
+        assert_eq!(s.kind, Kind::Login);
+        assert_eq!(s.text("password"), "pw");
+        assert_eq!(s.created_at, 1);
+        assert_eq!(s.to_json()["data"]["username"], "me");
+    }
+
+    #[test]
+    fn a_version_1_api_key_keeps_its_key_in_password() {
+        let v =
+            json!({"id":"a","name":"k","type":"apikey","password":"sk-1","expiresOn":"2030-01-02"});
+        let s = Secret::from_json(&v);
+        assert_eq!(s.text("key"), "sk-1");
+        assert_eq!(s.text("expiresOn"), "2030-01-02");
+    }
+
+    #[test]
+    fn unknown_fields_survive() {
+        let v = json!({"id":"a","name":"n","type":"note","data":{"note":"x","extra":5},"createdAt":1,"updatedAt":1});
+        let s = Secret::from_json(&v);
+        assert_eq!(s.to_json()["data"]["extra"], 5);
+    }
+
+    #[test]
+    fn editing_a_note_leaves_other_kinds_fields_out() {
+        let mut s = Secret::new(
+            Kind::Note,
+            "n",
+            &Fields {
+                note: "hi".into(),
+                url: "ignored".into(),
+                ..Fields::default()
+            },
+        );
+        assert!(s.to_json()["data"].get("url").is_none());
+        s.update(
+            "n2",
+            &Fields {
+                note: "yo".into(),
+                ..Fields::default()
+            },
+        );
+        assert_eq!(s.text("note"), "yo");
+        assert_eq!(s.name, "n2");
+    }
+}

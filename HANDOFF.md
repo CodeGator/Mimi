@@ -1,0 +1,73 @@
+# Handoff
+
+Mimi 2.0.0: a Rust/egui rewrite of MimiDesktop (Electron, v1.4.0) as a feature-for-feature port,
+with files 100% compatible with it. Patterned on the Dunbrec repo (layout, lints, CI, installer).
+
+## Status
+
+- `mimi-core`: done and tested (crypto, vault formats 1 and 2, export/import, LastPass CSV,
+  merge, backup zip, config, query/paging/expiry, password strength/generator, lockout).
+  Compatibility is checked two ways: fixtures made by MimiDesktop's Node code open in Rust
+  (`tests/compat.rs`), and Mimi's output opens in MimiDesktop's code (`tools/compat.mjs check`).
+- `mimi-app`: all screens and flows written and compiled; checked by `--screenshot` only, **not yet
+  used by hand for a long time**. Expect rough edges.
+- Repo setup copied from Dunbrec. No git repository has been initialised here yet.
+
+## Open work
+
+- Focusing the first window when a second copy is started.
+  A second copy currently prints "already running" and exits (`instance.rs`).
+- Print: the page is never written to a file. `print.rs` serves it once on a random 127.0.0.1 address
+  (long random path, Host checked, wiped after serving, dropped after 60 s or on lock) and the default
+  browser shows and prints it.
+- User guide: `guide.rs` (Help > User guide, F1), in the style of Dunbrec's. Keep it, `docs.rs` and the
+  README in step with behaviour changes. Dunbrec's tour is not ported.
+- Dunbrec's guide/tour, updater and docs images are not ported (not in MimiDesktop).
+- `Cargo.lock` is pinned to older crates in places (aes-gcm 0.10, rand 0.9): newer majors exist;
+  upgrade deliberately and re-run the compatibility tests. `cargo deny` passes (chrono replaced by
+  jiff, zip 9, MPL-2.0 allowed for option-ext only).
+
+## Decisions (do not re-litigate)
+
+- Local-first: the vault file is on the user's disk and users may pick dumb master passwords; that is
+  accepted. A new master password is refused only if it is under 12 characters or plainly guessable
+  (`password::guessable`: a short common-word list and simple patterns). No composition rules.
+  Existing vaults always open.
+- Anything that puts secrets outside the app in plain text (Export, Print) first asks for the master
+  password again (`reauth.rs`; wrong tries count toward the lockout). Copy to the clipboard, Backup
+  (encrypted) and Import do not ask.
+- Clipboard (`clipboard.rs`): copies skip Windows history/cloud, are cleared after 30 s, on lock and
+  on exit, and only if the clipboard still holds what Mimi put there.
+- Saving re-reads the vault file first and refuses (`Error::ChangedOnDisk`) if it is not what Mimi
+  last read or wrote. This catches changes while the app is open, not a rollback made while closed
+  (not detectable without trusted storage). Change password removes `.v1.bak`; Delete Data
+  overwrites and removes the vault, `.v1.bak` and `.tmp` (backup zips and config are left).
+- Restore from backup always warns, then asks for the master password (`Action::Restore`), and
+  writes the vault through a temp file. Choosing a network or cloud-synced data folder shows a warning.
+  The printed page blanks itself after printing.
+- Memory: secrets, editor and password forms zeroize on drop; egui's memory is cleared on lock and
+  after password dialogs. Limits: pagefile, reallocation copies and same-user malware.
+- Print server: constant-time path compare, GET only, 5 bad requests drop the page, 16 connections
+  at most. The URL token is visible on the browser's command line to the same user. Real-browser
+  test: `cargo test -p mimi-app -- --ignored` (needs Edge; the clipboard test replaces the clipboard).
+- Updates (Help > Check for updates, ported from Dunbrec): only on request, nothing sent but the name
+  "Mimi", unsigned releases accepted by the user (checksum only). The first real update needs a
+  published release with the MSI and `SHA256SUMS.txt`: **not yet tried end to end**.
+- Only one copy of Mimi may run (two would overwrite each other's changes to the vault).
+- No system tray: MimiDesktop's tray logic is deliberately not ported.
+- Compatible with MimiDesktop files: yes, byte for byte. Own folder `%APPDATA%\Mimi`; no
+  migration or search for Electron folders. MIT licence. egui.
+- Deliberate differences from MimiDesktop: real error messages for non-password unlock errors;
+  only wrong passwords count toward the lockout; changing the data location never overwrites a
+  vault already in the target folder; import/export errors show on the vault screen; a Regenerate
+  button in the generator; unbiased random generation; API key expiry is a validated YYYY-MM-DD
+  text field.
+
+## Traps
+
+- Vault format 1 is backed up once to `vault.enc.v1.bak` and rewritten as format 2 on unlock.
+- The AAD is `mimi-vault|2|scrypt|N|r|p|<salt b64>`; export files use PBKDF2 and no AAD.
+- Export trims the password; import does not (as MimiDesktop).
+- Key derivation (scrypt N=131072) runs on a thread (`job.rs`); the `Vault` is moved into it, so
+  `MimiApp::vault` is an `Option`.
+- egui tests need `textures_delta.clear()` after `run_ui` (see `dialog.rs` tests).

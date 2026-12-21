@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mimi-core",
+    "crates/mimi-app",
+]
+
+[workspace.package]
+version = "2.0.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.100"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+thiserror = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+redundant_clone = "warn"
+assigning_clones = "warn"
+cast_lossless = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+# The key derivation (scrypt, 128 MiB) and the tests that run it are far too slow unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.mimi-core]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
