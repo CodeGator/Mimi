@@ -759,4 +759,32 @@ mod tests {
         assert_eq!(pressed(key(Key::Escape)), (Step::Close, false));
         assert_eq!(pressed(RawInput::default()), (Step::Stay, false));
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// Any text is read or refused, never a panic; what is read prints back and parses
+            /// to the same numbers.
+            #[test]
+            fn any_text_is_read_or_refused(text in any::<String>()) {
+                if let Some(v) = Version::parse(&text) {
+                    prop_assert_eq!(Version::parse(&v.text()).map(|w| w.numbers), Some(v.numbers));
+                }
+            }
+
+            #[test]
+            fn written_versions_come_back_in_order(
+                a in (0u64..1000, 0u64..1000, 0u64..1000),
+                b in (0u64..1000, 0u64..1000, 0u64..1000),
+            ) {
+                let text = |t: (u64, u64, u64)| format!("v{}.{}.{}", t.0, t.1, t.2);
+                let (x, y) = (version(&text(a)), version(&text(b)));
+                prop_assert_eq!(x.cmp(&y), a.cmp(&b));
+                let candidate = version(&format!("{}-rc.1", &text(a)[1..]));
+                prop_assert!(candidate < x);
+            }
+        }
+    }
 }

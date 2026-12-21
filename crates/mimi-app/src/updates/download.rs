@@ -454,4 +454,52 @@ mod tests {
         let problem = open(&from, "https://example.com/a".into()).unwrap_err();
         assert!(problem.text.contains("led away"), "{problem:?}");
     }
+
+    mod properties {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            /// Nothing that climbs out of the releases, or hides the way with escapes, is allowed.
+            #[test]
+            fn a_release_url_cannot_leave_the_releases(tail in any::<String>()) {
+                let url = format!("{RELEASES}{tail}");
+                let path = url.split(['?', '#']).next().unwrap_or_default().to_owned();
+                if path.contains("..") || path.contains('%') || path.contains('\\') {
+                    prop_assert!(!allowed(&url));
+                }
+            }
+
+            #[test]
+            fn other_addresses_are_allowed_only_on_the_file_servers(url in any::<String>()) {
+                if allowed(&url) && !url.starts_with(RELEASES) {
+                    let rest = url.strip_prefix("https://").unwrap_or_default();
+                    let server = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                    prop_assert!(FILE_SERVERS.contains(&server));
+                }
+            }
+
+            /// A checksum comes only from a well-formed line for exactly that file.
+            #[test]
+            fn a_checksum_is_found_only_for_its_own_file(
+                sums in any::<String>(),
+                name in "[A-Za-z0-9._-]{1,20}",
+            ) {
+                if let Some(sum) = checksum_for(&sums, &name) {
+                    prop_assert_eq!(sum.len(), 64);
+                    prop_assert!(sum.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
+                }
+            }
+
+            #[test]
+            fn a_listed_checksum_is_found(
+                sum in "[0-9a-f]{64}",
+                name in "[A-Za-z0-9._-]{1,20}",
+                star in prop::bool::ANY,
+            ) {
+                let line = format!("{sum} {}{name}\n", if star { '*' } else { ' ' });
+                prop_assert_eq!(checksum_for(&line, &name), Some(sum));
+            }
+        }
+    }
 }

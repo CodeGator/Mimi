@@ -31,6 +31,19 @@ powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
   MimiDesktop's own code. `node tools/compat.mjs make <MimiDesktop> <dir>` makes new fixtures
   (only when MimiDesktop itself changes its format).
 
+## Property tests
+
+`crates/mimi-core/tests/properties.rs` checks rules that must hold for any input (export then import
+gives back what was exported, merging never alters a password, encryption notices any changed byte,
+no text or file makes the parsers panic) on many made-up inputs. `PROPTEST_CASES=1000 cargo test -p
+mimi-core --test properties --release` tries far more than the usual 256 (a minute or so). The
+encrypted export test is slow (its keys take long to derive) and is `#[ignore]`d, so neither
+`cargo test` nor CI runs it; run it on its own with `cargo test -p mimi-core --test properties
+--release -- --ignored` (a few seconds; with `PROPTEST_CASES=5000` it takes about half an hour).
+A failure is shrunk to a
+small example and written to `crates/mimi-core/tests/properties.proptest-regressions`: commit that
+file, so the example is tried first from then on.
+
 ## Screenshots
 
 `mimi --screenshot out.png --show <scene>[,light] [--width N --height N]` draws a scene over a
