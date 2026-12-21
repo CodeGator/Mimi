@@ -40,8 +40,6 @@ pub(crate) struct Setup {
     pub latest: String,
     /// Where releases' files are, less the tag and the name.
     pub releases: String,
-    /// Download only over HTTPS from this repository's releases.
-    pub strict: bool,
     /// This copy was installed, so an installer can replace it.
     pub installed: bool,
     /// Whether another copy of Mimi is running.
@@ -55,7 +53,6 @@ impl Default for Setup {
         Setup {
             latest: LATEST.to_string(),
             releases: RELEASES.to_string(),
-            strict: true,
             installed: install::installed_here(),
             others: install::others_running,
             launch: install::launch,
@@ -436,7 +433,7 @@ impl UpdateCheck {
         self.problem = match (setup.others)() {
             Ok(false) => {
                 let version = release.version.text();
-                let download = Download::start(ctx, &setup.releases, setup.strict, &version);
+                let download = Download::start(ctx, &setup.releases, &version);
                 self.state = State::Downloading(release, download);
                 None
             }

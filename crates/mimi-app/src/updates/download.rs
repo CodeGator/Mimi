@@ -52,19 +52,15 @@ pub(super) struct Download {
 
 impl Download {
     /// Fetch the installer of `version` from under `releases`.
-    pub(super) fn start(
-        ctx: &egui::Context,
-        releases: &str,
-        strict: bool,
-        version: &str,
-    ) -> Download {
+    pub(super) fn start(ctx: &egui::Context, releases: &str, version: &str) -> Download {
         let done = Arc::new(AtomicU64::new(0));
         let total = Arc::new(AtomicU64::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let (sender, result) = channel();
         let from = From {
             releases: releases.to_string(),
-            strict,
+            // Always: only this file's tests build a `From` that is not strict.
+            strict: true,
         };
         let (version, repaint) = (version.to_string(), ctx.clone());
         let progress = Progress {
@@ -207,7 +203,13 @@ pub(super) fn sha256_of(mut from: impl Read) -> std::io::Result<String> {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    use std::fmt::Write as _;
+    bytes
+        .iter()
+        .fold(String::with_capacity(bytes.len() * 2), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        })
 }
 
 /// A new, empty folder in the temporary files.
