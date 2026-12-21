@@ -49,6 +49,10 @@ pub enum Kdf {
     },
 }
 
+/// The most scrypt memory a header may ask for (N = 2^18, 256 MiB). Vaults are written with 2^17, so
+/// this leaves room without letting a doctored file demand a gigabyte before it is rejected.
+const MAX_N: u64 = 1 << 18;
+
 impl Kdf {
     /// What new vaults are written with: scrypt, 128 MiB, as OWASP advises.
     pub const CURRENT: Kdf = Kdf::Scrypt {
@@ -63,7 +67,7 @@ impl Kdf {
     /// # Errors
     /// [`Error::InvalidFormat`] if the numbers are out of bounds.
     pub fn from_header(n: u64, r: u64, p: u64) -> Result<Self> {
-        let power_of_two = n.is_power_of_two() && (1 << 15..=1 << 20).contains(&n);
+        let power_of_two = n.is_power_of_two() && (1 << 15..=MAX_N).contains(&n);
         if !power_of_two || r != 8 || !(1..=4).contains(&p) {
             return Err(Error::InvalidFormat);
         }
@@ -219,6 +223,8 @@ mod tests {
     #[test]
     fn header_costs_are_bounded() {
         assert!(Kdf::from_header(131_072, 8, 1).is_ok());
+        assert!(Kdf::from_header(1 << 18, 8, 1).is_ok());
+        assert!(Kdf::from_header(1 << 19, 8, 1).is_err(), "too much memory");
         assert!(Kdf::from_header(1 << 21, 8, 1).is_err(), "too much memory");
         assert!(Kdf::from_header(1 << 10, 8, 1).is_err(), "too weak");
         assert!(
