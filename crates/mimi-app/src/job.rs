@@ -4,12 +4,13 @@
 //! The vault is handed to the thread and handed back with the answer, so that nothing else can
 //! touch it meanwhile.
 
-use std::sync::mpsc::{Receiver, channel};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::Context;
 use mimi_core::Result;
 use mimi_core::vault::{Unlocked, Vault};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// What is asked of the thread.
 pub(crate) enum Work {
@@ -29,6 +30,22 @@ pub(crate) enum Done {
     },
     ChangePassword(Result<()>),
     Verify(Result<()>),
+    /// The work failed in a way nobody planned for. The vault is locked, whatever the work was.
+    Failed,
+}
+
+/// Where a job stands.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a return value that is matched at once, never stored: boxing the vault would only add an allocation"
+)]
+pub(crate) enum Poll {
+    /// Still working.
+    Waiting,
+    /// Done: the vault, and what came of it.
+    Finished(Vault, Done),
+    /// The thread ended without giving the vault back, so the vault is gone and must be made again.
+    Lost,
 }
 
 /// A piece of work in progress.
@@ -42,30 +59,7 @@ impl Job {
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let done = match work {
-                Work::Unlock {
-                    mut password,
-                    creating,
-                } => {
-                    let result = vault.unlock(&password);
-                    password.zeroize();
-                    Done::Unlock { result, creating }
-                }
-                Work::Verify { mut password } => {
-                    let result = vault.verify_master_password(&password);
-                    password.zeroize();
-                    Done::Verify(result)
-                }
-                Work::ChangePassword {
-                    mut current,
-                    mut new,
-                } => {
-                    let result = vault.change_master_password(&current, &new);
-                    current.zeroize();
-                    new.zeroize();
-                    Done::ChangePassword(result)
-                }
-            };
+            let done = guarded(&mut vault, |vault| run(vault, work));
             // The window may be gone by now; then nobody is listening.
             let _ = tx.send((vault, done));
             ctx.request_repaint();
@@ -73,8 +67,101 @@ impl Job {
         Job { rx }
     }
 
+    /// A job whose thread ended without giving the vault back.
+    #[cfg(test)]
+    pub(crate) fn lost() -> Job {
+        let (_gone, rx) = channel();
+        Job { rx }
+    }
+
     /// The vault and the outcome, once the work is done.
-    pub(crate) fn poll(&self) -> Option<(Vault, Done)> {
-        self.rx.try_recv().ok()
+    pub(crate) fn poll(&self) -> Poll {
+        match self.rx.try_recv() {
+            Ok((vault, done)) => Poll::Finished(vault, done),
+            Err(TryRecvError::Empty) => Poll::Waiting,
+            Err(TryRecvError::Disconnected) => Poll::Lost,
+        }
+    }
+}
+
+/// Does the work. The passwords are wiped when this ends, and also if it is cut short.
+fn run(vault: &mut Vault, work: Work) -> Done {
+    match work {
+        Work::Unlock { password, creating } => {
+            let password = Zeroizing::new(password);
+            let result = vault.unlock(&password);
+            Done::Unlock { result, creating }
+        }
+        Work::Verify { password } => {
+            let password = Zeroizing::new(password);
+            Done::Verify(vault.verify_master_password(&password))
+        }
+        Work::ChangePassword { current, new } => {
+            let (current, new) = (Zeroizing::new(current), Zeroizing::new(new));
+            Done::ChangePassword(vault.change_master_password(&current, &new))
+        }
+    }
+}
+
+/// Runs `work` so that a panic in it cannot take the vault with it: the vault is locked and handed
+/// back, and the outcome is [`Done::Failed`].
+fn guarded(vault: &mut Vault, work: impl FnOnce(&mut Vault) -> Done) -> Done {
+    catch_unwind(AssertUnwindSafe(|| work(vault))).unwrap_or_else(|_| {
+        vault.lock();
+        Done::Failed
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch_vault() -> (std::path::PathBuf, Vault) {
+        let dir = std::env::temp_dir().join(format!("mimi-job-{}", uuid::Uuid::new_v4()));
+        let vault = Vault::new(dir.join("vault.enc"));
+        (dir, vault)
+    }
+
+    #[test]
+    fn work_that_panics_gives_back_a_locked_vault_and_a_failure() {
+        let (dir, mut vault) = scratch_vault();
+        vault.unlock("a fine, longer passphrase").unwrap();
+        assert!(vault.is_unlocked());
+        let done = guarded(&mut vault, |_| panic!("something nobody planned for"));
+        assert!(matches!(done, Done::Failed));
+        assert!(!vault.is_unlocked(), "the key and secrets were let go");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn work_that_goes_well_is_passed_on() {
+        let (dir, mut vault) = scratch_vault();
+        let done = guarded(&mut vault, |v| Done::Unlock {
+            result: v.unlock("a fine, longer passphrase"),
+            creating: true,
+        });
+        assert!(matches!(
+            done,
+            Done::Unlock {
+                result: Ok(_),
+                creating: true
+            }
+        ));
+        assert!(vault.is_unlocked());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_is_waiting_finished_or_lost() {
+        let (dir, vault) = scratch_vault();
+        let (tx, rx) = channel();
+        let job = Job { rx };
+        assert!(matches!(job.poll(), Poll::Waiting));
+        tx.send((vault, Done::Failed)).unwrap();
+        assert!(matches!(job.poll(), Poll::Finished(_, Done::Failed)));
+        // The sender is gone and nothing more will come: not "still working".
+        drop(tx);
+        assert!(matches!(job.poll(), Poll::Lost));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

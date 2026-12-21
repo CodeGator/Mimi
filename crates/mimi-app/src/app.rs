@@ -19,7 +19,7 @@ use zeroize::Zeroize;
 use crate::about::AboutState;
 use crate::dialog::Message;
 use crate::editor::Editor;
-use crate::job::{Done, Job, Work};
+use crate::job::{Done, Job, Poll, Work};
 
 /// The shortcuts of the File menu.
 const LOCK_KEYS: KeyboardShortcut =
@@ -251,6 +251,10 @@ pub(crate) struct MimiApp {
     title: String,
 }
 
+/// What is said when work on the vault failed in a way nobody planned for.
+const INTERNAL_ERROR: &str =
+    "Mimi hit an internal error and locked the vault. Unlock it again to carry on.";
+
 impl MimiApp {
     pub(crate) fn new(ctx: &Context, folder: AppFolder) -> Self {
         ctx.set_fonts(crate::fonts::definitions());
@@ -463,13 +467,26 @@ impl MimiApp {
     /// Takes the outcome of a finished job.
     fn poll_job(&mut self, ctx: &Context) {
         let Some(job) = &self.job else { return };
-        let Some((vault, done)) = job.poll() else {
-            ctx.request_repaint_after(Duration::from_millis(80));
-            return;
+        let (vault, done) = match job.poll() {
+            Poll::Waiting => {
+                ctx.request_repaint_after(Duration::from_millis(80));
+                return;
+            }
+            Poll::Finished(vault, done) => (vault, done),
+            // The thread ended without giving the vault back: start again with the file.
+            Poll::Lost => (
+                Vault::new(self.folder.vault_path(&self.config)),
+                Done::Failed,
+            ),
         };
         self.job = None;
         self.vault = Some(vault);
         match done {
+            Done::Failed => {
+                // Everything on screen belonged to a vault that is no longer open.
+                self.lock();
+                INTERNAL_ERROR.clone_into(&mut self.unlock.error);
+            }
             Done::Unlock { result, creating } => match result {
                 Ok(_) => {
                     self.lockout.succeeded();
@@ -854,6 +871,21 @@ mod tests {
         app.last_activity = long_ago.unwrap();
         hidden(&mut app, &ctx, &window(false, true));
         assert!(!app.is_unlocked());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn a_job_whose_thread_vanished_locks_and_says_so() {
+        let ctx = Context::default();
+        let mut app = unlocked("lost-job", &ctx);
+        // The vault was handed to a thread that has ended without returning it.
+        app.vault = None;
+        app.job = Some(Job::lost());
+        app.poll_job(&ctx);
+        assert!(app.job.is_none(), "not waiting for it any longer");
+        assert!(app.vault.is_some(), "there is a vault to unlock again");
+        assert!(!app.is_unlocked());
+        assert_eq!(app.unlock.error, INTERNAL_ERROR);
         let _ = std::fs::remove_dir_all(app.folder.path());
     }
 }
