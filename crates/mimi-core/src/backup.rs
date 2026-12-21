@@ -8,6 +8,7 @@ use std::path::Path;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use crate::atomic;
 use crate::error::{Error, Result};
 
 /// The largest `vault.enc` accepted, so that a made-up zip cannot fill the memory.
@@ -30,19 +31,23 @@ pub struct Backup {
 /// # Errors
 /// [`Error::Io`] or a zip error in words.
 pub fn write(zip_path: &Path, files: &[(&Path, &str)]) -> Result<()> {
-    let mut zip = ZipWriter::new(File::create(zip_path)?);
     let options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated)
         .compression_level(Some(9));
-    for (path, name) in files {
-        if !path.is_file() {
-            continue;
+    // Through a temporary file, so that a failure cannot destroy the backup that was there.
+    atomic::write_with(zip_path, |file| {
+        let zip_error = |e: zip::result::ZipError| std::io::Error::other(e.to_string());
+        let mut zip = ZipWriter::new(file);
+        for (path, name) in files {
+            if !path.is_file() {
+                continue;
+            }
+            zip.start_file(*name, options).map_err(zip_error)?;
+            zip.write_all(&std::fs::read(path)?)?;
         }
-        zip.start_file(*name, options)
-            .map_err(|e| Error::message(e.to_string()))?;
-        zip.write_all(&std::fs::read(path)?)?;
-    }
-    zip.finish().map_err(|e| Error::message(e.to_string()))?;
+        zip.finish().map_err(zip_error)?;
+        Ok(())
+    })?;
     Ok(())
 }
 

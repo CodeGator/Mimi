@@ -554,12 +554,11 @@ impl MimiApp {
 
     /// Puts the vault (and the settings, if the backup had them) in `dir`, and locks.
     pub(crate) fn write_restored(&mut self, dir: PathBuf, vault: &[u8], config: Option<Config>) {
-        // Through a temporary file, so that a failure cannot leave half a vault.
+        // Through a flushed temporary file, so that a failure or a power cut cannot leave half a
+        // vault.
         let write = || -> std::io::Result<()> {
             std::fs::create_dir_all(&dir)?;
-            let tmp = dir.join(format!("{VAULT_FILE}.tmp"));
-            std::fs::write(&tmp, vault)?;
-            std::fs::rename(&tmp, dir.join(VAULT_FILE))
+            mimi_core::atomic::write(&dir.join(VAULT_FILE), vault)
         };
         if let Err(e) = write() {
             self.backup_status = Some((format!("Restore failed: {e}"), true));

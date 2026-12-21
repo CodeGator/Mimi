@@ -18,6 +18,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq;
 
+use crate::atomic;
 use crate::crypto::{self, Kdf, Key};
 use crate::error::{Error, Result};
 use crate::secret::{Fields, Kind, SERIALIZATION_VERSION, Secret};
@@ -285,12 +286,9 @@ impl Vault {
             "salt": B64.encode(open.salt),
             "data": B64.encode(data),
         });
-        let mut tmp = self.path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = PathBuf::from(tmp);
         let text = header.to_string();
-        fs::write(&tmp, &text)?;
-        fs::rename(&tmp, &self.path)?;
+        // Flushed before it takes the vault's name: a power cut must not leave an empty vault.
+        atomic::write(&self.path, text.as_bytes())?;
         open.file_seal = Some(seal(text.as_bytes()));
         open.data_version = SERIALIZATION_VERSION;
         Ok(())
@@ -413,12 +411,10 @@ impl Vault {
     /// [`Error::Io`] if a file cannot be overwritten or removed.
     pub fn erase(&mut self) -> Result<()> {
         self.lock();
-        let mut tmp = self.path.as_os_str().to_owned();
-        tmp.push(".tmp");
         for path in [
             self.path.clone(),
             self.legacy_backup_path(),
-            PathBuf::from(tmp),
+            atomic::temp_path(&self.path),
         ] {
             wipe_file(&path)?;
         }

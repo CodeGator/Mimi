@@ -75,7 +75,7 @@ impl Config {
         }
         let text =
             serde_json::to_string_pretty(&self.map).map_err(|e| Error::message(e.to_string()))?;
-        std::fs::write(path, text)?;
+        crate::atomic::write(path, text.as_bytes())?;
         Ok(())
     }
 

@@ -10,11 +10,13 @@
 //! - [`lastpass`]: reading a LastPass CSV export.
 //! - [`merge`]: how imported entries find and fill in existing ones.
 //! - [`backup`]: the backup zip.
+//! - [`atomic`]: writing a file so that a crash cannot leave half of it.
 //! - [`config`]: `config.json` and where the data lives.
 //! - [`query`]: search, sort, paging and API key expiry.
 //! - [`password`]: password strength and the password generator.
 //! - [`lockout`]: the limit on wrong master passwords.
 
+pub mod atomic;
 pub mod backup;
 pub mod config;
 pub mod crypto;
