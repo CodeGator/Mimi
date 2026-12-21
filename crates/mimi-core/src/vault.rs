@@ -191,7 +191,19 @@ impl Vault {
     /// [`Error::InvalidPassword`] for a wrong password, [`Error::InvalidFormat`] or
     /// [`Error::NewerVersion`] for a file this program cannot read, [`Error::PasswordTooShort`]
     /// for a new vault's password, or [`Error::Io`].
+    ///
+    /// When this fails the vault is locked, whatever stage it failed at: a key and secrets are never
+    /// kept for an unlock that was reported as failed (the upgrade of an old file, or the first save
+    /// of a new one, can fail after the password has been accepted).
     pub fn unlock(&mut self, password: &str) -> Result<Unlocked> {
+        let result = self.unlock_inner(password);
+        if result.is_err() {
+            self.open = None;
+        }
+        result
+    }
+
+    fn unlock_inner(&mut self, password: &str) -> Result<Unlocked> {
         if password.is_empty() {
             return Err(Error::message("Master password is required"));
         }
@@ -800,6 +812,47 @@ mod tests {
             wrong(&|h| h["version"] = json!(0)),
             Err(Error::InvalidFormat)
         ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_upgrade_leaves_the_vault_locked_and_unlocks_later() {
+        let (dir, mut v) = temp_vault("failed-upgrade");
+        let salt = crypto::generate_salt();
+        let key = crypto::derive_key("legacy password", &salt, Kdf::Pbkdf2).unwrap();
+        let payload = r#"{"secrets":[{"id":"1","name":"Old","type":"password","password":"p"}]}"#;
+        let data = crypto::encrypt(&key, payload, None).unwrap();
+        let file = json!({"version":1,"salt":B64.encode(salt),"data":B64.encode(data)}).to_string();
+        fs::write(v.path(), &file).unwrap();
+        // The upgrade cannot save: a folder is where its temporary file goes.
+        let blocker = atomic::temp_path(v.path());
+        fs::create_dir(&blocker).unwrap();
+        assert!(v.unlock("legacy password").is_err());
+        assert!(
+            !v.is_unlocked(),
+            "an unlock that failed must not leave the key and secrets in memory"
+        );
+        assert!(v.secrets().is_err());
+        assert_eq!(
+            fs::read_to_string(v.path()).unwrap(),
+            file,
+            "still format 1"
+        );
+        // Once the cause is gone, the same password opens it and upgrades it.
+        fs::remove_dir(&blocker).unwrap();
+        v.unlock("legacy password").unwrap();
+        assert!(v.is_unlocked());
+        assert_eq!(v.file_info().unwrap().version, 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_vault_that_cannot_be_saved_is_not_left_open() {
+        let (dir, mut v) = temp_vault("failed-create");
+        fs::create_dir(atomic::temp_path(v.path())).unwrap();
+        assert!(v.unlock("a fine, longer passphrase").is_err());
+        assert!(!v.is_unlocked());
+        assert!(!v.exists(), "no vault file was made");
         fs::remove_dir_all(dir).unwrap();
     }
 }
