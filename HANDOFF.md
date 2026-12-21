@@ -2,6 +2,7 @@
 
 Mimi 2.0.0: a Rust/egui rewrite of MimiDesktop (Electron, v1.4.0) as a feature-for-feature port,
 with files 100% compatible with it. Patterned on the Dunbrec repo (layout, lints, CI, installer).
+Current version branch: `2.0.0` (unreleased). Releases follow "Release to GitHub" in `CLAUDE.md`.
 
 ## Status
 
