@@ -255,11 +255,35 @@ pub(crate) struct MimiApp {
 const INTERNAL_ERROR: &str =
     "Mimi hit an internal error and locked the vault. Unlock it again to carry on.";
 
+/// What is said when the settings file is there but cannot be used. The vault's place is kept in
+/// it, so the defaults may look in the wrong folder.
+fn settings_problem(folder: &AppFolder, problem: &mimi_core::config::Problem) -> Message {
+    let path = folder.config_path();
+    let kept = match Config::set_aside(&path) {
+        Ok(copy) => format!(" The file was copied to {}.", copy.display()),
+        Err(_) => String::new(),
+    };
+    Message::warning(
+        "Settings could not be used",
+        format!(
+            "{problem}. Mimi is using its default settings.{kept}\n\nIf you keep your vault in a \
+             folder of your own, Mimi cannot find it now and may offer to make a new, empty one. \
+             Do not make one: close Mimi and put the settings file right, or choose the data \
+             folder again under Options."
+        ),
+    )
+}
+
 impl MimiApp {
     pub(crate) fn new(ctx: &Context, folder: AppFolder) -> Self {
         ctx.set_fonts(crate::fonts::definitions());
         crate::style::apply(ctx);
-        let config = Config::load(&folder.config_path());
+        let loaded = Config::load(&folder.config_path());
+        let message = loaded
+            .problem
+            .as_ref()
+            .map(|problem| settings_problem(&folder, problem));
+        let config = loaded.config;
         ctx.set_theme(egui_theme(config.theme()));
         let vault = Vault::new(folder.vault_path(&config));
         let has_vault = vault.exists();
@@ -292,7 +316,7 @@ impl MimiApp {
             pending_restore: None,
             delete_all: None,
             backup_status: None,
-            message: None,
+            message,
             about: AboutState::default(),
             show_about: false,
             guide: crate::guide::Guide::default(),
@@ -887,5 +911,27 @@ mod tests {
         assert!(!app.is_unlocked());
         assert_eq!(app.unlock.error, INTERNAL_ERROR);
         let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_said_and_kept() {
+        let ctx = Context::default();
+        let dir = std::env::temp_dir().join(format!("mimi-app-badconfig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let damaged = br#"{"dataPath": "E:\\Mine"#;
+        std::fs::write(dir.join("config.json"), damaged).unwrap();
+
+        let app = MimiApp::new(&ctx, AppFolder::at(&dir));
+        let message = app.message.as_ref().expect("the person is told");
+        assert!(message.text.contains("damaged"), "{}", message.text);
+        assert!(message.text.contains("config.json.bad"), "{}", message.text);
+        assert_eq!(std::fs::read(dir.join("config.json.bad")).unwrap(), damaged);
+        assert_eq!(app.config, Config::default());
+
+        // A good file says nothing.
+        std::fs::write(dir.join("config.json"), br#"{"theme":"light"}"#).unwrap();
+        assert!(MimiApp::new(&ctx, AppFolder::at(&dir)).message.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

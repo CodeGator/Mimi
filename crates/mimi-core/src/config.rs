@@ -29,6 +29,33 @@ pub enum Theme {
     Dark,
 }
 
+/// Why `config.json` could not be used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// It could not be read (the words are the system's).
+    Unreadable(String),
+    /// It was read but is not a settings file: not JSON, or not an object.
+    Damaged,
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Problem::Unreadable(why) => write!(f, "{CONFIG_FILE} could not be read ({why})"),
+            Problem::Damaged => write!(f, "{CONFIG_FILE} is damaged: it is not a settings file"),
+        }
+    }
+}
+
+/// What reading the settings found.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loaded {
+    /// The settings: the file's, or the defaults if it could not be used.
+    pub config: Config,
+    /// Why the file could not be used, if it could not.
+    pub problem: Option<Problem>,
+}
+
 /// The settings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
@@ -36,17 +63,41 @@ pub struct Config {
 }
 
 impl Config {
-    /// Reads the file; empty settings if it is missing or not JSON.
-    pub fn load(path: &Path) -> Self {
-        let map = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|v| match v {
-                Value::Object(m) => Some(m),
-                _ => None,
-            })
-            .unwrap_or_default();
-        Self { map }
+    /// Reads the file. A file that is not there is no problem (nothing is set yet). One that is
+    /// there but cannot be used gives the default settings and says why, so that the person can be
+    /// told: the settings name where the vault is, and defaults would quietly look elsewhere.
+    pub fn load(path: &Path) -> Loaded {
+        let nothing = |problem| Loaded {
+            config: Self::default(),
+            problem,
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return nothing(None),
+            Err(e) => return nothing(Some(Problem::Unreadable(e.to_string()))),
+        };
+        // An editor may have put a byte order mark in front.
+        let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
+        match serde_json::from_slice::<Value>(text) {
+            Ok(Value::Object(map)) => Loaded {
+                config: Self { map },
+                problem: None,
+            },
+            _ => nothing(Some(Problem::Damaged)),
+        }
+    }
+
+    /// Copies a settings file that could not be used to `<file>.bad`, so that what it said (where
+    /// the vault is, for one) is not lost when the settings are next saved.
+    ///
+    /// # Errors
+    /// [`Error::Io`] if it cannot be read or the copy cannot be written.
+    pub fn set_aside(path: &Path) -> Result<PathBuf> {
+        let mut name = path.as_os_str().to_owned();
+        name.push(".bad");
+        let kept = PathBuf::from(name);
+        crate::atomic::write(&kept, &std::fs::read(path)?)?;
+        Ok(kept)
     }
 
     /// Reads a config.json taken from a backup. Unlike [`Config::load`], it refuses what is not a
@@ -201,7 +252,7 @@ mod tests {
             r#"{"theme":"light","somethingElse":[1,2],"idleLockMinutes":15}"#,
         )
         .unwrap();
-        let mut c = Config::load(&path);
+        let mut c = Config::load(&path).config;
         assert_eq!((c.theme(), c.idle_lock_minutes()), (Theme::Light, 15));
         c.set_theme(Theme::Dark);
         c.save(&path).unwrap();
@@ -236,5 +287,88 @@ mod tests {
     fn folders_are_compared_by_name() {
         assert!(same_directory(Path::new("a/b"), Path::new("a/b/")));
         assert!(!same_directory(Path::new("a/b"), Path::new("a/c")));
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mimi-config-{name}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_missing_file_is_no_problem_but_a_unusable_one_is_reported() {
+        let dir = scratch("load");
+        let path = dir.join("config.json");
+        let missing = Config::load(&path);
+        assert_eq!(missing.problem, None);
+        assert_eq!(missing.config, Config::default());
+
+        for (what, bytes) in [
+            ("cut off", &b"{\"dataPath\": \"D:\\\\Vaults"[..]),
+            ("not JSON", b"hello"),
+            ("empty", b""),
+            ("an array", b"[1,2]"),
+            ("a string", b"\"text\""),
+        ] {
+            std::fs::write(&path, bytes).unwrap();
+            let loaded = Config::load(&path);
+            assert_eq!(loaded.problem, Some(Problem::Damaged), "{what}");
+            assert_eq!(loaded.config, Config::default(), "{what}");
+        }
+
+        // Something that is there but cannot be read as a file.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(matches!(
+            Config::load(&path).problem,
+            Some(Problem::Unreadable(_))
+        ));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_byte_order_mark_from_an_editor_is_not_a_problem() {
+        let dir = scratch("bom");
+        let path = dir.join("config.json");
+        std::fs::write(
+            &path,
+            b"\xEF\xBB\xBF{\"theme\":\"light\",\"dataPath\":\"D:\\\\V\"}",
+        )
+        .unwrap();
+        let loaded = Config::load(&path);
+        assert_eq!(loaded.problem, None);
+        assert_eq!(loaded.config.theme(), Theme::Light);
+        assert_eq!(loaded.config.data_path(), Some(PathBuf::from("D:\\V")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_file_is_copied_aside_untouched() {
+        let dir = scratch("aside");
+        let path = dir.join("config.json");
+        std::fs::write(&path, b"{\"dataPath\": \"E:\\\\Mine").unwrap();
+        let kept = Config::set_aside(&path).unwrap();
+        assert_eq!(kept, dir.join("config.json.bad"));
+        assert_eq!(std::fs::read(&kept).unwrap(), std::fs::read(&path).unwrap());
+        // Saving settings later replaces the file, not the copy.
+        Config::default().save(&path).unwrap();
+        assert_eq!(
+            std::fs::read(&kept).unwrap(),
+            b"{\"dataPath\": \"E:\\\\Mine"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn problems_are_described_in_words() {
+        assert_eq!(
+            Problem::Damaged.to_string(),
+            "config.json is damaged: it is not a settings file"
+        );
+        assert!(
+            Problem::Unreadable("Access is denied.".into())
+                .to_string()
+                .contains("Access is denied.")
+        );
     }
 }
