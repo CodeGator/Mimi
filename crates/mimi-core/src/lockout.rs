@@ -1,5 +1,8 @@
 //! The limit on wrong master passwords: five in a row lock the vault's door for five minutes.
 //! As in MimiDesktop, trying again during the lockout starts the five minutes over.
+//!
+//! This only slows someone typing into the running program. It is forgotten when Mimi restarts and
+//! does nothing for a copy of `vault.enc`: what protects the file is the cost of the key derivation.
 
 use std::time::{Duration, Instant};
 

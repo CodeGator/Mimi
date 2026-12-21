@@ -3,7 +3,7 @@
 use jiff::civil::Date;
 use jiff::{Span, ZonedDateTime};
 
-use crate::secret::{Kind, Secret};
+use crate::secret::{Kind, Secret, keys};
 
 /// The days ahead that an API key counts as expiring soon.
 pub const EXPIRING_SOON_DAYS: i64 = 30;
@@ -56,17 +56,19 @@ pub fn list<'a>(secrets: &'a [Secret], kind: &Kind, query: &str, sort: Sort) -> 
             q.is_empty()
                 || s.name.to_lowercase().contains(&q)
                 || match s.kind {
-                    Kind::Login => has(s, "username") || has(s, "url") || has(s, "comments"),
-                    Kind::Note => has(s, "note"),
-                    Kind::ApiKey => has(s, "comments") || has(s, "expiresOn"),
+                    Kind::Login => {
+                        has(s, keys::USERNAME) || has(s, keys::URL) || has(s, keys::COMMENTS)
+                    }
+                    Kind::Note => has(s, keys::NOTE),
+                    Kind::ApiKey => has(s, keys::COMMENTS) || has(s, keys::EXPIRES_ON),
                     Kind::Other(_) => false,
                 }
         })
         .collect();
-    let by_name = |a: &&Secret, b: &&Secret| a.name.to_lowercase().cmp(&b.name.to_lowercase());
+    // The lower-case name is made once per secret, not once per comparison.
     match sort {
-        Sort::NameAsc => out.sort_by(by_name),
-        Sort::NameDesc => out.sort_by(|a, b| by_name(b, a)),
+        Sort::NameAsc => out.sort_by_cached_key(|s| s.name.to_lowercase()),
+        Sort::NameDesc => out.sort_by_cached_key(|s| std::cmp::Reverse(s.name.to_lowercase())),
         Sort::UpdatedDesc => out.sort_by_key(|s| std::cmp::Reverse(s.updated_at)),
         Sort::UpdatedAsc => out.sort_by_key(|s| s.updated_at),
     }
@@ -121,7 +123,7 @@ pub fn expiry_on(secret: &Secret, today: Date) -> Expiry {
     if secret.kind != Kind::ApiKey {
         return Expiry::None;
     }
-    let raw = secret.text("expiresOn").trim();
+    let raw = secret.text(keys::EXPIRES_ON).trim();
     if raw.is_empty() {
         return Expiry::None;
     }

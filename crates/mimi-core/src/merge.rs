@@ -3,7 +3,7 @@
 //! and comments and notes that differ are appended.
 
 use crate::exchange::Imported;
-use crate::secret::{Fields, Kind, Secret};
+use crate::secret::{Fields, Kind, Secret, keys};
 
 fn norm(s: &str) -> String {
     s.trim().to_lowercase()
@@ -52,7 +52,7 @@ pub fn find_login<'a>(secrets: &'a [Secret], imported: &Imported) -> Option<&'a 
     secrets.iter().find(|s| {
         s.kind == Kind::Login
             && norm(&s.name) == norm(&imported.name)
-            && norm(s.text("url")) == norm(&imported.fields.url)
+            && norm(s.text(keys::URL)) == norm(&imported.fields.url)
     })
 }
 

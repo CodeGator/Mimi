@@ -10,6 +10,18 @@ use serde_json::{Map, Value, json};
 /// The version of the decrypted vault JSON that this program writes.
 pub const SERIALIZATION_VERSION: i64 = 2;
 
+/// The names of a secret's fields as they are stored. These strings are part of the vault format
+/// and must not change.
+pub mod keys {
+    pub const URL: &str = "url";
+    pub const USERNAME: &str = "username";
+    pub const PASSWORD: &str = "password";
+    pub const COMMENTS: &str = "comments";
+    pub const NOTE: &str = "note";
+    pub const KEY: &str = "key";
+    pub const EXPIRES_ON: &str = "expiresOn";
+}
+
 /// What a secret is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -51,16 +63,16 @@ impl Kind {
         };
         match self {
             Kind::Login => {
-                put("url");
-                put("username");
-                put("password");
-                put("comments");
+                put(keys::URL);
+                put(keys::USERNAME);
+                put(keys::PASSWORD);
+                put(keys::COMMENTS);
             }
-            Kind::Note => put("note"),
+            Kind::Note => put(keys::NOTE),
             Kind::ApiKey => {
-                put("key");
-                put("comments");
-                put("expiresOn");
+                put(keys::KEY);
+                put(keys::COMMENTS);
+                put(keys::EXPIRES_ON);
             }
             Kind::Other(_) => {}
         }
@@ -216,13 +228,13 @@ impl Secret {
     /// The fields as a person edits them.
     pub fn fields(&self) -> Fields {
         Fields {
-            url: self.text("url").to_owned(),
-            username: self.text("username").to_owned(),
-            password: self.text("password").to_owned(),
-            comments: self.text("comments").to_owned(),
-            note: self.text("note").to_owned(),
-            key: self.text("key").to_owned(),
-            expires_on: self.text("expiresOn").to_owned(),
+            url: self.text(keys::URL).to_owned(),
+            username: self.text(keys::USERNAME).to_owned(),
+            password: self.text(keys::PASSWORD).to_owned(),
+            comments: self.text(keys::COMMENTS).to_owned(),
+            note: self.text(keys::NOTE).to_owned(),
+            key: self.text(keys::KEY).to_owned(),
+            expires_on: self.text(keys::EXPIRES_ON).to_owned(),
         }
     }
 
@@ -233,16 +245,16 @@ impl Secret {
         };
         match self.kind {
             Kind::Login => {
-                put("url", &f.url);
-                put("username", &f.username);
-                put("password", &f.password);
-                put("comments", &f.comments);
+                put(keys::URL, &f.url);
+                put(keys::USERNAME, &f.username);
+                put(keys::PASSWORD, &f.password);
+                put(keys::COMMENTS, &f.comments);
             }
-            Kind::Note => put("note", &f.note),
+            Kind::Note => put(keys::NOTE, &f.note),
             Kind::ApiKey => {
-                put("key", &f.key);
-                put("comments", &f.comments);
-                put("expiresOn", &f.expires_on);
+                put(keys::KEY, &f.key);
+                put(keys::COMMENTS, &f.comments);
+                put(keys::EXPIRES_ON, &f.expires_on);
             }
             Kind::Other(_) => {}
         }
@@ -280,17 +292,17 @@ impl Secret {
                     data.insert(k.to_owned(), Value::String(val.unwrap_or_default()));
                 };
                 match kind {
-                    Kind::Note => put("note", str_of("note")),
+                    Kind::Note => put(keys::NOTE, str_of("note")),
                     Kind::ApiKey => {
-                        put("key", str_of("password"));
-                        put("comments", str_of("comments"));
-                        put("expiresOn", str_of("expiresOn"));
+                        put(keys::KEY, str_of("password"));
+                        put(keys::COMMENTS, str_of("comments"));
+                        put(keys::EXPIRES_ON, str_of("expiresOn"));
                     }
                     Kind::Login => {
-                        put("url", str_of("url"));
-                        put("username", str_of("username"));
-                        put("password", str_of("password"));
-                        put("comments", str_of("comments"));
+                        put(keys::URL, str_of("url"));
+                        put(keys::USERNAME, str_of("username"));
+                        put(keys::PASSWORD, str_of("password"));
+                        put(keys::COMMENTS, str_of("comments"));
                     }
                     Kind::Other(_) => {}
                 }
@@ -322,7 +334,7 @@ mod tests {
         let v = json!({"id":"a","name":"Gmail","url":"u","username":"me","password":"pw","comments":"c","createdAt":1,"updatedAt":2});
         let s = Secret::from_json(&v);
         assert_eq!(s.kind, Kind::Login);
-        assert_eq!(s.text("password"), "pw");
+        assert_eq!(s.text(keys::PASSWORD), "pw");
         assert_eq!(s.created_at, 1);
         assert_eq!(s.to_json()["data"]["username"], "me");
     }
@@ -332,8 +344,8 @@ mod tests {
         let v =
             json!({"id":"a","name":"k","type":"apikey","password":"sk-1","expiresOn":"2030-01-02"});
         let s = Secret::from_json(&v);
-        assert_eq!(s.text("key"), "sk-1");
-        assert_eq!(s.text("expiresOn"), "2030-01-02");
+        assert_eq!(s.text(keys::KEY), "sk-1");
+        assert_eq!(s.text(keys::EXPIRES_ON), "2030-01-02");
     }
 
     #[test]
@@ -362,7 +374,7 @@ mod tests {
                 ..Fields::default()
             },
         );
-        assert_eq!(s.text("note"), "yo");
+        assert_eq!(s.text(keys::NOTE), "yo");
         assert_eq!(s.name, "n2");
     }
 

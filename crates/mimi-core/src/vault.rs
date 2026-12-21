@@ -21,6 +21,8 @@ use subtle::ConstantTimeEq;
 use crate::atomic;
 use crate::crypto::{self, Kdf, Key};
 use crate::error::{Error, Result};
+#[cfg(test)]
+use crate::secret::keys;
 use crate::secret::{self, Fields, Kind, SERIALIZATION_VERSION, Secret};
 use zeroize::Zeroizing;
 
@@ -735,7 +737,7 @@ mod tests {
         v.lock();
         v.unlock("correct horse battery").unwrap();
         assert_eq!(v.secrets().unwrap()[0].name, "Gmail 2");
-        assert_eq!(v.secrets().unwrap()[0].text("password"), "new");
+        assert_eq!(v.secrets().unwrap()[0].text(keys::PASSWORD), "new");
         v.delete_secret(&s.id).unwrap();
         assert!(v.secrets().unwrap().is_empty());
         assert!(matches!(v.delete_secret("nope"), Err(Error::NotFound)));
@@ -824,7 +826,7 @@ mod tests {
         let file = json!({"version":1,"salt":B64.encode(salt),"data":B64.encode(data)}).to_string();
         fs::write(v.path(), &file).unwrap();
         v.unlock("legacy password").unwrap();
-        assert_eq!(v.secrets().unwrap()[0].text("password"), "p");
+        assert_eq!(v.secrets().unwrap()[0].text(keys::PASSWORD), "p");
         assert_eq!(v.file_info().unwrap().version, 2);
         assert_eq!(
             fs::read_to_string(dir.join("vault.enc.v1.bak")).unwrap(),
@@ -978,7 +980,7 @@ mod tests {
         let shown = v.secrets().unwrap();
         assert_eq!(shown.len(), 1, "what is shown is what the file holds");
         assert_eq!(shown[0].name, "kept");
-        assert_eq!(shown[0].text("note"), "");
+        assert_eq!(shown[0].text(keys::NOTE), "");
 
         // Once saving works again, nothing that failed comes back.
         fs::remove_dir(&blocker).unwrap();

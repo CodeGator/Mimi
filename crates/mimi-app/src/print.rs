@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use mimi_core::query::{self, Expiry};
-use mimi_core::secret::{Kind, Secret};
+use mimi_core::secret::{Kind, Secret, keys};
 
 /// Appends `s` to `out`, as text that cannot be taken for HTML. The page is built in one buffer, so
 /// that no copy of a password is left in a piece that is dropped without being wiped.
@@ -81,7 +81,7 @@ th { background: #f0f0f0; font-weight: 600; }
 fn expiry_text(s: &Secret) -> String {
     match query::expiry(s) {
         Expiry::None => String::new(),
-        Expiry::Unreadable => s.text("expiresOn").to_owned(),
+        Expiry::Unreadable => s.text(keys::EXPIRES_ON).to_owned(),
         Expiry::Expired(d) | Expiry::Soon(d) | Expiry::Later(d) => query::medium_date(d),
     }
 }
@@ -99,10 +99,10 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
         Kind::Note => {
             body.push_str("<table><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody>");
             for s in secrets {
-                let note = if s.text("note").is_empty() {
+                let note = if s.text(keys::NOTE).is_empty() {
                     "—"
                 } else {
-                    s.text("note")
+                    s.text(keys::NOTE)
                 };
                 body.push_str("<tr><td>");
                 escape_into(&mut body, &s.name);
@@ -119,9 +119,9 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
                     &mut body,
                     &s.name,
                     &[
-                        ("API key", s.text("key")),
+                        ("API key", s.text(keys::KEY)),
                         ("Expiration", &expiry),
-                        ("Comments", s.text("comments")),
+                        ("Comments", s.text(keys::COMMENTS)),
                     ],
                 );
             }
@@ -132,10 +132,10 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
                     &mut body,
                     &s.name,
                     &[
-                        ("URL", s.text("url")),
-                        ("Username", s.text("username")),
-                        ("Password", s.text("password")),
-                        ("Comments", s.text("comments")),
+                        ("URL", s.text(keys::URL)),
+                        ("Username", s.text(keys::USERNAME)),
+                        ("Password", s.text(keys::PASSWORD)),
+                        ("Comments", s.text(keys::COMMENTS)),
                     ],
                 );
             }

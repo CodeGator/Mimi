@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use egui::{Context, RichText};
 use mimi_core::config::{Config, VAULT_FILE, same_directory};
 use mimi_core::exchange::{self, ExportKind, ImportError, Imported, Read};
+#[cfg(test)]
+use mimi_core::secret::keys;
 use mimi_core::secret::{Kind, Secret};
 use mimi_core::vault::Vault;
 use mimi_core::{backup, lastpass, merge};
@@ -907,7 +909,7 @@ mod tests {
         let github = app.secrets().iter().find(|s| s.name == "GitHub").unwrap();
         assert_eq!(conflicts.items[0].existing_id, github.id);
         assert_eq!(
-            github.text("password"),
+            github.text(keys::PASSWORD),
             "correct-horse-battery",
             "not changed yet"
         );
@@ -929,7 +931,7 @@ mod tests {
         let conflict = |secret: &Secret, chosen: bool| Conflict {
             imported: login(
                 &secret.name,
-                secret.text("url"),
+                secret.text(keys::URL),
                 "pw-imported",
                 "from the file",
             ),
@@ -943,13 +945,13 @@ mod tests {
 
         let (github, gmail) = (find(&app, "GitHub"), find(&app, "Gmail"));
         // What is imported wins where it has text, and comments are joined.
-        assert_eq!(github.text("password"), "pw-imported");
+        assert_eq!(github.text(keys::PASSWORD), "pw-imported");
         assert_eq!(
-            github.text("comments"),
+            github.text(keys::COMMENTS),
             "Made up for the picture.\nfrom the file"
         );
         assert_eq!(
-            gmail.text("password"),
+            gmail.text(keys::PASSWORD),
             "correct-horse-battery",
             "not ticked, not merged"
         );

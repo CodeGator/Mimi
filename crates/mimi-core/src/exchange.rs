@@ -13,7 +13,7 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::crypto::{self, Kdf};
-use crate::secret::{self, Fields, Secret};
+use crate::secret::{self, Fields, Secret, keys};
 use zeroize::{Zeroize, Zeroizing};
 
 /// The version of export files that this program writes and reads.
@@ -177,17 +177,17 @@ pub fn export(
         .map(|s| match kind {
             ExportKind::Logins => json!({
                 "name": s.name,
-                "url": s.text("url"),
-                "username": s.text("username"),
-                "password_b64": b64(s.text("password")),
-                "comments": s.text("comments"),
+                "url": s.text(keys::URL),
+                "username": s.text(keys::USERNAME),
+                "password_b64": b64(s.text(keys::PASSWORD)),
+                "comments": s.text(keys::COMMENTS),
             }),
-            ExportKind::Notes => json!({ "name": s.name, "note": s.text("note") }),
+            ExportKind::Notes => json!({ "name": s.name, "note": s.text(keys::NOTE) }),
             ExportKind::ApiKeys => json!({
                 "name": s.name,
-                "key_b64": b64(s.text("key")),
-                "comments": s.text("comments"),
-                "expiresOn": s.text("expiresOn"),
+                "key_b64": b64(s.text(keys::KEY)),
+                "comments": s.text(keys::COMMENTS),
+                "expiresOn": s.text(keys::EXPIRES_ON),
             }),
         })
         .collect();

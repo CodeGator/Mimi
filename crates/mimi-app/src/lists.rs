@@ -3,7 +3,7 @@
 use egui::{Align, Color32, Frame, Layout, Margin, RichText, Stroke, Ui};
 use egui_phosphor::regular as icon;
 use mimi_core::query::{self, Expiry, PAGE_SIZES, Sort};
-use mimi_core::secret::{Kind, Secret};
+use mimi_core::secret::{Kind, Secret, keys};
 
 use crate::app::{ExportFlow, MimiApp, Tab};
 use crate::style::palette;
@@ -360,8 +360,8 @@ fn row(
                     ui.label(RichText::new(&secret.name).size(15.5).strong());
                     ui.horizontal(|ui| {
                         let sub = match secret.kind {
-                            Kind::Login if !secret.text("username").is_empty() => {
-                                secret.text("username").to_owned()
+                            Kind::Login if !secret.text(keys::USERNAME).is_empty() => {
+                                secret.text(keys::USERNAME).to_owned()
                             }
                             Kind::Login => "login".to_owned(),
                             Kind::ApiKey => "API key".to_owned(),
@@ -388,7 +388,7 @@ fn row(
                                 note(ui, &format!("Expires {}", query::medium_date(d)))
                             }
                             Expiry::Unreadable => {
-                                note(ui, &format!("Expires {}", secret.text("expiresOn")))
+                                note(ui, &format!("Expires {}", secret.text(keys::EXPIRES_ON)))
                             }
                             Expiry::None => {}
                         }
@@ -405,8 +405,8 @@ fn row(
                         acts.push(Act::Edit(secret.id.clone()));
                     }
                     let (text, label) = match secret.kind {
-                        Kind::Login => (secret.text("password"), "Copy password"),
-                        Kind::ApiKey => (secret.text("key"), "Copy API key"),
+                        Kind::Login => (secret.text(keys::PASSWORD), "Copy password"),
+                        Kind::ApiKey => (secret.text(keys::KEY), "Copy API key"),
                         _ => ("", ""),
                     };
                     if !label.is_empty() {
