@@ -179,6 +179,8 @@ impl Handoff {
 const MAX_BAD_REQUESTS: usize = 5;
 /// Connections handled at once.
 const MAX_CONNECTIONS: usize = 16;
+/// How long a connection has to send its whole request, however it spaces the bytes.
+const REQUEST_TIME: Duration = Duration::from_secs(5);
 
 /// What the threads that answer share.
 struct Shared {
@@ -187,6 +189,8 @@ struct Shared {
     /// The path that gets it, and the host name it must be asked for under.
     path: String,
     host: String,
+    /// The time a request may take to arrive.
+    request_time: Duration,
     /// Requests for anything else, and connections being handled.
     bad: AtomicUsize,
     active: AtomicUsize,
@@ -222,6 +226,7 @@ fn serve(html: String) -> Result<(String, Handoff), String> {
         page: Mutex::new(Some(html)),
         path: format!("/{name}"),
         host: format!("127.0.0.1:{port}"),
+        request_time: REQUEST_TIME,
         bad: AtomicUsize::new(0),
         active: AtomicUsize::new(0),
         cancel,
@@ -264,10 +269,16 @@ fn serve(html: String) -> Result<(String, Handoff), String> {
 /// Answers one request: the page for its name, once; nothing for anything else.
 fn answer(mut stream: TcpStream, shared: &Shared) {
     let _ = stream.set_nonblocking(false);
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(shared.request_time));
+    // The whole request must arrive in this time, however slowly it is dripped.
+    let end = Instant::now() + shared.request_time;
     let mut head = Vec::new();
     let mut buf = [0u8; 1024];
     while head.len() < 8192 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => head.extend_from_slice(&buf[..n]),
@@ -401,6 +412,45 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_request_dripped_slowly_is_cut_off() {
+        let (a, b) = {
+            let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
+            (c, l.accept().unwrap().0)
+        };
+        let shared = Shared {
+            page: Mutex::new(Some("<p>secret</p>".to_owned())),
+            path: "/x".into(),
+            host: "h".into(),
+            request_time: Duration::from_millis(300),
+            bad: AtomicUsize::new(0),
+            active: AtomicUsize::new(0),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        // A client that sends a byte every 100 ms and never finishes the request.
+        let dripper = std::thread::spawn(move || {
+            let mut a = a;
+            for _ in 0..40 {
+                if a.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+        let started = Instant::now();
+        answer(b, &shared);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "it kept waiting"
+        );
+        assert!(
+            shared.page.lock().unwrap().is_some(),
+            "nothing was handed over"
+        );
+        dripper.join().unwrap();
     }
 
     #[test]
