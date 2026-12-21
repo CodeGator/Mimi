@@ -154,11 +154,14 @@ pub fn decrypt(key: &Key, data: &[u8], aad: Option<&[u8]>) -> Result<Zeroizing<S
         msg: sealed,
         aad: aad.unwrap_or(&[]),
     };
-    let plain = cipher
-        .decrypt(&nonce, payload)
-        .map_err(|_| Error::InvalidPassword)?;
-    let text = String::from_utf8(plain).map_err(|_| Error::InvalidFormat)?;
-    Ok(Zeroizing::new(text))
+    let plain = Zeroizing::new(
+        cipher
+            .decrypt(&nonce, payload)
+            .map_err(|_| Error::InvalidPassword)?,
+    );
+    // One copy, wiped: the bytes above go when this returns, whether or not they are text.
+    let text = std::str::from_utf8(&plain).map_err(|_| Error::InvalidFormat)?;
+    Ok(Zeroizing::new(text.to_owned()))
 }
 
 #[cfg(test)]

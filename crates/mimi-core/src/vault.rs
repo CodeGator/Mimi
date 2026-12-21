@@ -21,7 +21,8 @@ use subtle::ConstantTimeEq;
 use crate::atomic;
 use crate::crypto::{self, Kdf, Key};
 use crate::error::{Error, Result};
-use crate::secret::{Fields, Kind, SERIALIZATION_VERSION, Secret};
+use crate::secret::{self, Fields, Kind, SERIALIZATION_VERSION, Secret};
+use zeroize::Zeroizing;
 
 /// The version of the file header that is written.
 pub const VAULT_VERSION: i64 = 2;
@@ -223,19 +224,26 @@ impl Vault {
         let aad = (!legacy).then(|| header_aad(version, kdf, &salt));
         let key = crypto::derive_key(password, &salt, kdf)?;
         let plaintext = crypto::decrypt(&key, &data, aad.as_deref())?;
-        let payload: Value = serde_json::from_str(&plaintext).map_err(|_| Error::InvalidFormat)?;
+        let mut payload: Value =
+            serde_json::from_str(&plaintext).map_err(|_| Error::InvalidFormat)?;
         let data_version = payload
             .get("serializationVersion")
             .and_then(Value::as_i64)
             .unwrap_or(1);
+        let secrets: Vec<Secret> = if data_version > SERIALIZATION_VERSION {
+            Vec::new()
+        } else {
+            payload
+                .get("secrets")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().map(Secret::from_json).collect())
+                .unwrap_or_default()
+        };
+        // The secrets have their own copies now.
+        secret::wipe_json(&mut payload);
         if data_version > SERIALIZATION_VERSION {
             return Err(Error::NewerVersion);
         }
-        let secrets: Vec<Secret> = payload
-            .get("secrets")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().map(Secret::from_json).collect())
-            .unwrap_or_default();
         let mut salt_array = [0u8; crypto::SALT_LENGTH];
         salt_array.copy_from_slice(&salt);
         self.open = Some(Open {
@@ -322,11 +330,13 @@ impl Vault {
         if on_disk != open.file_seal {
             return Err(Error::ChangedOnDisk);
         }
-        let payload = json!({
+        let mut tree = json!({
             "serializationVersion": SERIALIZATION_VERSION,
             "secrets": open.secrets.iter().map(Secret::to_json).collect::<Vec<_>>(),
-        })
-        .to_string();
+        });
+        // The whole vault in plain text, for as short a time as possible, and wiped.
+        let payload = Zeroizing::new(tree.to_string());
+        secret::wipe_json(&mut tree);
         let aad = header_aad(VAULT_VERSION, open.kdf, &open.salt);
         let data = crypto::encrypt(&open.key, &payload, Some(&aad))?;
         let Kdf::Scrypt { n, r, p } = open.kdf else {

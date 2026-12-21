@@ -13,7 +13,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use serde_json::{Value, json};
 
 use crate::crypto::{self, Kdf};
-use crate::secret::{Fields, Secret};
+use crate::secret::{self, Fields, Secret};
+use zeroize::{Zeroize, Zeroizing};
 
 /// The version of export files that this program writes and reads.
 pub const EXPORT_SERIALIZATION_VERSION: i64 = 1;
@@ -93,6 +94,15 @@ pub struct Imported {
     pub name: String,
     /// Its fields (an API key's key is in `key`).
     pub fields: Fields,
+}
+
+impl Drop for Imported {
+    /// Wipes what was read from the file: its passwords and keys are no longer needed once they are
+    /// in the vault.
+    fn drop(&mut self) {
+        self.name.zeroize();
+        self.fields.zeroize();
+    }
 }
 
 /// Why an import failed.
@@ -187,14 +197,20 @@ pub fn export(
     );
     payload.insert("_notice".into(), EXPORT_NOTICE.into());
     payload.insert(kind.export_type().into(), Value::Array(list));
-    let text = serde_json::to_string_pretty(&Value::Object(payload))
-        .map_err(|e| crate::Error::message(e.to_string()))?;
+    let mut tree = Value::Object(payload);
+    let text = serde_json::to_string_pretty(&tree);
+    // The entries, passwords and all, are in the text now.
+    secret::wipe_json(&mut tree);
+    let mut text = text.map_err(|e| crate::Error::message(e.to_string()))?;
     let Some(password) = password.filter(|p| !p.trim().is_empty()) else {
         return Ok(text);
     };
     let salt = crypto::generate_salt();
-    let key = crypto::derive_key(password, &salt, Kdf::Pbkdf2)?;
-    let sealed = crypto::encrypt(&key, &text, None)?;
+    let sealed = crypto::derive_key(password, &salt, Kdf::Pbkdf2)
+        .and_then(|key| crypto::encrypt(&key, &text, None));
+    // Only the encrypted text goes on.
+    text.zeroize();
+    let sealed = sealed?;
     let wrapped = json!({
         "format": kind.format(),
         "exportType": kind.export_type(),
@@ -271,7 +287,8 @@ fn extract(data: &Value, kind: ExportKind) -> Result<Vec<Imported>, ImportError>
     // A value that was base64 in the file; the plain field is used if it is not there.
     let unb64 = |e: &Value, coded: &str, plain: &str| match e.get(coded).and_then(Value::as_str) {
         Some(c) if !c.is_empty() => {
-            String::from_utf8_lossy(&B64.decode(c).unwrap_or_default()).into_owned()
+            let decoded = Zeroizing::new(B64.decode(c).unwrap_or_default());
+            String::from_utf8_lossy(&decoded).into_owned()
         }
         _ => s(e, plain),
     };
@@ -311,13 +328,15 @@ fn extract(data: &Value, kind: ExportKind) -> Result<Vec<Imported>, ImportError>
 /// [`ImportError::WrongType`] if it holds another kind of export, [`ImportError::Failed`] for
 /// anything else that is wrong with it.
 pub fn read(text: &str, kind: ExportKind) -> Result<Read, ImportError> {
-    let data: Value =
+    let mut data: Value =
         serde_json::from_str(text).map_err(|_| failed("Invalid export file format"))?;
     if data.get("encrypted") == Some(&Value::Bool(true)) {
         return Ok(Read::NeedsPassword);
     }
-    validate(&data, kind)?;
-    extract(&data, kind).map(Read::Items)
+    let items = validate(&data, kind).and_then(|()| extract(&data, kind));
+    // The entries have their own copies now.
+    secret::wipe_json(&mut data);
+    items.map(Read::Items)
 }
 
 /// Reads an encrypted export file's text with its password (not trimmed, as MimiDesktop).
@@ -351,9 +370,10 @@ pub fn read_encrypted(
     let sealed = B64.decode(sealed).map_err(|_| wrong())?;
     let key = crypto::derive_key(password, &salt, Kdf::Pbkdf2).map_err(|_| wrong())?;
     let plain = crypto::decrypt(&key, &sealed, None).map_err(|_| wrong())?;
-    let inner: Value = serde_json::from_str(&plain).map_err(|_| wrong())?;
-    validate(&inner, kind)?;
-    extract(&inner, kind)
+    let mut inner: Value = serde_json::from_str(&plain).map_err(|_| wrong())?;
+    let items = validate(&inner, kind).and_then(|()| extract(&inner, kind));
+    secret::wipe_json(&mut inner);
+    items
 }
 
 #[cfg(test)]

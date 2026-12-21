@@ -9,7 +9,7 @@ use mimi_core::exchange::{self, ExportKind, ImportError, Imported, Read};
 use mimi_core::secret::{Kind, Secret};
 use mimi_core::vault::Vault;
 use mimi_core::{backup, lastpass, merge};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::app::{Conflict, Conflicts, ImportPassword, LastPassFlow, MimiApp, PendingRestore, Tab};
 use crate::dialog::{self, Dialog, Message, paragraph};
@@ -97,8 +97,9 @@ impl MimiApp {
             use zeroize::Zeroize;
             p.zeroize();
         }
+        // A plain export is every password in one text: wiped when this is done with it.
         let text = match made {
-            Ok(text) => text,
+            Ok(text) => Zeroizing::new(text),
             Err(e) => return self.fail(format!("Export failed: {e}")),
         };
         let mut dialog = rfd::FileDialog::new()
@@ -112,7 +113,7 @@ impl MimiApp {
             return;
         };
         let path = with_extension(path, "json");
-        match std::fs::write(&path, text) {
+        match std::fs::write(&path, text.as_bytes()) {
             Ok(()) => {
                 self.error.clear();
                 let n = count;
@@ -149,7 +150,7 @@ impl MimiApp {
             return;
         };
         let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+            Ok(t) => Zeroizing::new(t),
             Err(e) => return self.fail(format!("Failed to read file: {e}")),
         };
         match exchange::read(&text, kind) {
@@ -233,6 +234,7 @@ impl MimiApp {
         }
         let kind = form.kind;
         let result = std::fs::read_to_string(&form.path)
+            .map(Zeroizing::new)
             .map_err(|e| ImportError::Failed(format!("Failed to read file: {e}")))
             .and_then(|text| exchange::read_encrypted(&text, &form.password, kind));
         match result {
@@ -295,11 +297,14 @@ impl MimiApp {
             let Some(existing) = self.secrets().iter().find(|s| s.id == item.existing_id) else {
                 continue;
             };
-            let (name, fields) = merge::merged(existing, &item.imported);
+            let (name, mut fields) = merge::merged(existing, &item.imported);
             let Some(vault) = self.vault.as_mut() else {
+                fields.zeroize();
                 return;
             };
-            if let Err(e) = vault.update_secret(&item.existing_id, &name, &fields) {
+            let saved = vault.update_secret(&item.existing_id, &name, &fields);
+            fields.zeroize();
+            if let Err(e) = saved {
                 return self.fail(format!("Import failed: {e}"));
             }
         }
@@ -374,7 +379,7 @@ impl MimiApp {
             return;
         };
         let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
+            Ok(t) => Zeroizing::new(t),
             Err(e) => return self.fail(format!("Failed to read file: {e}")),
         };
         let logins = lastpass::parse(&text);

@@ -88,6 +88,20 @@ pub struct Fields {
     pub expires_on: String,
 }
 
+impl zeroize::Zeroize for Fields {
+    /// Wipes every field. (Not `ZeroizeOnDrop`: `Fields` is built with `..Fields::default()`, which
+    /// a type with a destructor does not allow. Whoever holds the fields wipes them.)
+    fn zeroize(&mut self) {
+        self.url.zeroize();
+        self.username.zeroize();
+        self.password.zeroize();
+        self.comments.zeroize();
+        self.note.zeroize();
+        self.key.zeroize();
+        self.expires_on.zeroize();
+    }
+}
+
 /// One secret.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Secret {
@@ -115,14 +129,16 @@ impl Drop for Secret {
 }
 
 fn wipe_map(map: &mut Map<String, Value>) {
-    map.iter_mut().for_each(|(_, v)| wipe_value(v));
+    map.iter_mut().for_each(|(_, v)| wipe_json(v));
 }
 
-fn wipe_value(v: &mut Value) {
+/// Wipes every text in a JSON value, as far as Rust can: for a value that held decrypted secrets
+/// and is about to be dropped.
+pub(crate) fn wipe_json(v: &mut Value) {
     use zeroize::Zeroize;
     match v {
         Value::String(s) => s.zeroize(),
-        Value::Array(a) => a.iter_mut().for_each(wipe_value),
+        Value::Array(a) => a.iter_mut().for_each(wipe_json),
         Value::Object(o) => wipe_map(o),
         _ => {}
     }
@@ -305,5 +321,25 @@ mod tests {
         );
         assert_eq!(s.text("note"), "yo");
         assert_eq!(s.name, "n2");
+    }
+
+    #[test]
+    fn wiping_json_and_fields_empties_every_text() {
+        use zeroize::Zeroize;
+        let mut v = json!({"a": "secret", "b": ["x", {"c": "deeper"}], "n": 5});
+        wipe_json(&mut v);
+        assert_eq!(v, json!({"a": "", "b": ["", {"c": ""}], "n": 5}));
+
+        let mut f = Fields {
+            url: "u".into(),
+            username: "n".into(),
+            password: "p".into(),
+            comments: "c".into(),
+            note: "t".into(),
+            key: "k".into(),
+            expires_on: "2030-01-01".into(),
+        };
+        f.zeroize();
+        assert_eq!(f, Fields::default());
     }
 }

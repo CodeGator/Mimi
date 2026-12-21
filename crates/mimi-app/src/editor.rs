@@ -275,7 +275,7 @@ impl MimiApp {
     /// Saves what the form holds. False if it could not be saved (the reason is shown).
     fn save_secret(&mut self, ed: &Editor) -> bool {
         let f = &ed.fields;
-        let fields = Fields {
+        let mut fields = Fields {
             url: f.url.trim().to_owned(),
             username: f.username.trim().to_owned(),
             password: f.password.clone(),
@@ -294,6 +294,8 @@ impl MimiApp {
                 .create_secret(ed.kind.clone(), name, &fields)
                 .map(|_| ()),
         };
+        // The copy made for the vault is not the editor's to keep.
+        fields.zeroize();
         match result {
             Ok(()) => true,
             Err(e) => {

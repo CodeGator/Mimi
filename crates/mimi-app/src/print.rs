@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 use mimi_core::query::{self, Expiry};
 use mimi_core::secret::{Kind, Secret};
 
-fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
+/// Appends `s` to `out`, as text that cannot be taken for HTML. The page is built in one buffer, so
+/// that no copy of a password is left in a piece that is dropped without being wiped.
+fn escape_into(out: &mut String, s: &str) {
     for c in s.chars() {
         match c {
             '&' => out.push_str("&amp;"),
@@ -28,29 +29,30 @@ fn escape(s: &str) -> String {
             other => out.push(other),
         }
     }
-    out
 }
 
-fn field(label: &str, raw: &str) -> String {
+fn field_into(out: &mut String, label: &str, raw: &str) {
     let text = if raw.trim().is_empty() { "—" } else { raw };
-    format!(
-        "<div class=\"field\"><span class=\"label\">{}</span><span class=\"value\">{}</span></div>",
-        escape(label),
-        escape(text)
-    )
+    out.push_str("<div class=\"field\"><span class=\"label\">");
+    escape_into(out, label);
+    out.push_str("</span><span class=\"value\">");
+    escape_into(out, text);
+    out.push_str("</span></div>");
 }
 
-fn card(title: &str, fields: &[(&str, String)]) -> String {
+fn card_into(out: &mut String, title: &str, fields: &[(&str, &str)]) {
     let title = if title.trim().is_empty() {
         "—"
     } else {
         title
     };
-    let body: String = fields.iter().map(|(l, v)| field(l, v)).collect();
-    format!(
-        "<article class=\"card\"><h2>{}</h2>{body}</article>",
-        escape(title)
-    )
+    out.push_str("<article class=\"card\"><h2>");
+    escape_into(out, title);
+    out.push_str("</h2>");
+    for (label, value) in fields {
+        field_into(out, label, value);
+    }
+    out.push_str("</article>");
 }
 
 const STYLES: &str = "
@@ -92,56 +94,54 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
         Kind::ApiKey => ("API keys", "API keys"),
         Kind::Other(_) => ("Secrets", "secrets"),
     };
-    let body = match kind {
+    let mut body = String::new();
+    match kind {
         Kind::Note => {
-            let rows: String = secrets
-                .iter()
-                .map(|s| {
-                    let note = if s.text("note").is_empty() {
-                        "—"
-                    } else {
-                        s.text("note")
-                    };
-                    format!(
-                        "<tr><td>{}</td><td>{}</td></tr>",
-                        escape(&s.name),
-                        escape(note)
-                    )
-                })
-                .collect();
-            format!(
-                "<table><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody>{rows}</tbody></table>"
-            )
+            body.push_str("<table><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody>");
+            for s in secrets {
+                let note = if s.text("note").is_empty() {
+                    "—"
+                } else {
+                    s.text("note")
+                };
+                body.push_str("<tr><td>");
+                escape_into(&mut body, &s.name);
+                body.push_str("</td><td>");
+                escape_into(&mut body, note);
+                body.push_str("</td></tr>");
+            }
+            body.push_str("</tbody></table>");
         }
-        Kind::ApiKey => secrets
-            .iter()
-            .map(|s| {
-                card(
+        Kind::ApiKey => {
+            for s in secrets {
+                let expiry = expiry_text(s);
+                card_into(
+                    &mut body,
                     &s.name,
                     &[
-                        ("API key", s.text("key").to_owned()),
-                        ("Expiration", expiry_text(s)),
-                        ("Comments", s.text("comments").to_owned()),
+                        ("API key", s.text("key")),
+                        ("Expiration", &expiry),
+                        ("Comments", s.text("comments")),
                     ],
-                )
-            })
-            .collect(),
-        _ => secrets
-            .iter()
-            .map(|s| {
-                card(
+                );
+            }
+        }
+        _ => {
+            for s in secrets {
+                card_into(
+                    &mut body,
                     &s.name,
                     &[
-                        ("URL", s.text("url").to_owned()),
-                        ("Username", s.text("username").to_owned()),
-                        ("Password", s.text("password").to_owned()),
-                        ("Comments", s.text("comments").to_owned()),
+                        ("URL", s.text("url")),
+                        ("Username", s.text("username")),
+                        ("Password", s.text("password")),
+                        ("Comments", s.text("comments")),
                     ],
-                )
-            })
-            .collect(),
-    };
-    format!(
+                );
+            }
+        }
+    }
+    let html = format!(
         "<!DOCTYPE html><html><head><meta charset=\"UTF-8\"><title>Mimi - {title}</title><style>{STYLES}</style></head>\
          <body><div class=\"cover\"><h1>Mimi</h1><p class=\"date\">{}</p>\
          <p class=\"warn\">This document contains confidential {noun}. Do not share it with anyone. \
@@ -149,7 +149,9 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
          <script>window.addEventListener('afterprint', function () {{ document.body.innerHTML = '<p style=\"font:16px sans-serif;padding:2em\">Printed. The secrets have been removed from this page: you can close this tab.</p>'; }});window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 300); }});</script>\
          </body></html>",
         jiff::ZonedDateTime::now().strftime("%x %X"),
-    )
+    );
+    zeroize::Zeroize::zeroize(&mut body);
+    html
 }
 
 /// How long the page waits for the browser to ask for it.
@@ -475,5 +477,63 @@ mod tests {
             handoff.finished(),
             "the server stopped once it had served the page"
         );
+    }
+
+    #[test]
+    fn the_page_markup_is_what_it_always_was() {
+        let login = Secret::new(
+            Kind::Login,
+            "Bank <1>",
+            &Fields {
+                url: "https://x".into(),
+                username: "me".into(),
+                password: "p&q".into(),
+                comments: String::new(),
+                ..Fields::default()
+            },
+        );
+        let html = page(&Kind::Login, &[&login]);
+        assert!(html.contains(
+            "<article class=\"card\"><h2>Bank &lt;1&gt;</h2>\
+             <div class=\"field\"><span class=\"label\">URL</span><span class=\"value\">https://x</span></div>\
+             <div class=\"field\"><span class=\"label\">Username</span><span class=\"value\">me</span></div>\
+             <div class=\"field\"><span class=\"label\">Password</span><span class=\"value\">p&amp;q</span></div>\
+             <div class=\"field\"><span class=\"label\">Comments</span><span class=\"value\">—</span></div>\
+             </article>"
+        ));
+
+        let note = Secret::new(
+            Kind::Note,
+            "Wifi",
+            &Fields {
+                note: "a\"b".into(),
+                ..Fields::default()
+            },
+        );
+        let empty = Secret::new(Kind::Note, "Empty", &Fields::default());
+        let html = page(&Kind::Note, &[&note, &empty]);
+        assert!(html.contains(
+            "<table><thead><tr><th>Name</th><th>Note</th></tr></thead><tbody>\
+             <tr><td>Wifi</td><td>a&quot;b</td></tr>\
+             <tr><td>Empty</td><td>—</td></tr></tbody></table>"
+        ));
+
+        let key = Secret::new(
+            Kind::ApiKey,
+            "",
+            &Fields {
+                key: "k-1".into(),
+                expires_on: "not a date".into(),
+                ..Fields::default()
+            },
+        );
+        let html = page(&Kind::ApiKey, &[&key]);
+        assert!(html.contains(
+            "<article class=\"card\"><h2>—</h2>\
+             <div class=\"field\"><span class=\"label\">API key</span><span class=\"value\">k-1</span></div>\
+             <div class=\"field\"><span class=\"label\">Expiration</span><span class=\"value\">not a date</span></div>\
+             <div class=\"field\"><span class=\"label\">Comments</span><span class=\"value\">—</span></div>\
+             </article>"
+        ));
     }
 }

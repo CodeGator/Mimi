@@ -5,6 +5,7 @@
 
 use crate::exchange::Imported;
 use crate::secret::Fields;
+use zeroize::Zeroize;
 
 /// Splits one CSV line. A quote turns "inside quotes" on and off; commas inside quotes stay.
 fn parse_line(line: &str) -> Vec<String> {
@@ -16,12 +17,13 @@ fn parse_line(line: &str) -> Vec<String> {
             '"' => in_quotes = !in_quotes,
             ',' if !in_quotes => {
                 out.push(cur.trim().to_owned());
-                cur.clear();
+                cur.zeroize();
             }
             _ => cur.push(c),
         }
     }
     out.push(cur.trim().to_owned());
+    cur.zeroize();
     out
 }
 
@@ -48,25 +50,26 @@ pub fn parse(content: &str) -> Vec<Imported> {
         |row: &[String], i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
     let mut logins = Vec::new();
     for line in &lines[1..] {
-        let row = parse_line(line);
-        if row.len() < 3 {
-            continue;
-        }
-        let url = get(&row, 0);
-        if url.is_empty() || url.eq_ignore_ascii_case("http://sn") {
-            continue;
-        }
-        let name = get(&row, name_col);
-        logins.push(Imported {
-            name: if name.is_empty() { url.clone() } else { name },
-            fields: Fields {
-                username: get(&row, 1),
-                password: get(&row, 2),
-                comments: get(&row, extra_col),
-                url,
-                ..Fields::default()
-            },
-        });
+        let mut row = parse_line(line);
+        let login = (row.len() >= 3)
+            .then(|| get(&row, 0))
+            .filter(|url| !url.is_empty() && !url.eq_ignore_ascii_case("http://sn"))
+            .map(|url| {
+                let name = get(&row, name_col);
+                Imported {
+                    name: if name.is_empty() { url.clone() } else { name },
+                    fields: Fields {
+                        username: get(&row, 1),
+                        password: get(&row, 2),
+                        comments: get(&row, extra_col),
+                        url,
+                        ..Fields::default()
+                    },
+                }
+            });
+        // The line's pieces were copies of the passwords.
+        row.zeroize();
+        logins.extend(login);
     }
     logins
 }
@@ -112,5 +115,18 @@ mod tests {
     fn nothing_but_a_header_gives_nothing() {
         assert!(parse("url,username,password\n").is_empty());
         assert!(parse("").is_empty());
+    }
+
+    #[test]
+    fn a_short_row_a_missing_url_and_the_sn_marker_are_skipped() {
+        let csv = "url,username,password,extra,name,grouping,fav\n\
+                   ,nobody,pw,,No url,,\n\
+                   http://sn,x,y,note,Secure note,,\n\
+                   https://a,short\n\
+                   https://b,me,pw,c,Bee,,\n";
+        let logins = parse(csv);
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins[0].name, "Bee");
+        assert_eq!(logins[0].fields.password, "pw");
     }
 }
