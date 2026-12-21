@@ -534,12 +534,24 @@ impl MimiApp {
             },
             Done::Verify(result) => self.reauth_checked(result),
             Done::ChangePassword(result) => match (result, &mut self.change_password) {
-                (Ok(()), _) => {
+                (Ok(changed), _) => {
                     self.change_password = None;
-                    self.message = Some(Message::info(
-                        "Master password changed",
-                        "Use the new password the next time you unlock.",
-                    ));
+                    self.message = Some(match changed.old_copy {
+                        None => Message::info(
+                            "Master password changed",
+                            "Use the new password the next time you unlock.",
+                        ),
+                        // The change is made; what is left is a copy that has to go.
+                        Some(copy) => Message::warning(
+                            "Master password changed, but an old copy is left",
+                            format!(
+                                "Use the new password the next time you unlock.\n\nA copy of your \
+                                 vault from before an upgrade could not be removed: {}\n\nIt still \
+                                 opens with your OLD password. Delete that file yourself.",
+                                copy.display()
+                            ),
+                        ),
+                    });
                 }
                 (Err(e), Some(dialog)) => {
                     dialog.busy = false;

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use egui::Context;
 use mimi_core::Result;
-use mimi_core::vault::{Unlocked, Vault};
+use mimi_core::vault::{PasswordChanged, Unlocked, Vault};
 use zeroize::Zeroizing;
 
 /// What is asked of the thread.
@@ -28,7 +28,7 @@ pub(crate) enum Done {
         result: Result<Unlocked>,
         creating: bool,
     },
-    ChangePassword(Result<()>),
+    ChangePassword(Result<PasswordChanged>),
     Verify(Result<()>),
     /// The work failed in a way nobody planned for. The vault is locked, whatever the work was.
     Failed,

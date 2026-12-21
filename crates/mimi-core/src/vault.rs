@@ -105,6 +105,14 @@ pub struct Unlocked {
     pub created: bool,
 }
 
+/// What a change of the master password did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PasswordChanged {
+    /// A copy of the vault that still opens with the OLD password, and could not be removed. The
+    /// person has to delete it. `None`: there is none.
+    pub old_copy: Option<PathBuf>,
+}
+
 /// What is known of a vault file without its password.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileInfo {
@@ -442,8 +450,9 @@ impl Vault {
     ///
     /// # Errors
     /// [`Error::WrongCurrentPassword`], [`Error::PasswordTooShort`], [`Error::Locked`] or
-    /// [`Error::Io`].
-    pub fn change_master_password(&mut self, current: &str, new: &str) -> Result<()> {
+    /// [`Error::Io`]. When this is `Ok` the password has changed, even if
+    /// [`PasswordChanged::old_copy`] says a copy could not be removed.
+    pub fn change_master_password(&mut self, current: &str, new: &str) -> Result<PasswordChanged> {
         let open = self.open()?;
         let current_key = crypto::derive_key(current, &open.salt, open.kdf)?;
         let same: bool = current_key.as_slice().ct_eq(open.key.as_slice()).into();
@@ -454,8 +463,12 @@ impl Vault {
         self.rekey(new)?;
         self.persist()?;
         // The copy made when a format 1 vault was upgraded still opens with the old password.
-        let _ = wipe_file(&self.legacy_backup_path());
-        Ok(())
+        let copy = self.legacy_backup_path();
+        let removed = wipe_file(&copy);
+        // Only a copy that is still there matters: one that could not be overwritten but is gone
+        // is as removed as a file can be made.
+        let old_copy = (removed.is_err() && copy.exists()).then_some(copy);
+        Ok(PasswordChanged { old_copy })
     }
 
     /// Where the copy of a format 1 vault is kept: `<vault>.v1.bak`.
@@ -584,9 +597,34 @@ mod tests {
         v.unlock("a fine, longer passphrase").unwrap();
         let bak = dir.join("vault.enc.v1.bak");
         fs::write(&bak, b"old").unwrap();
-        v.change_master_password("a fine, longer passphrase", "another fine passphrase")
+        let changed = v
+            .change_master_password("a fine, longer passphrase", "another fine passphrase")
             .unwrap();
         assert!(!bak.exists());
+        assert_eq!(changed.old_copy, None);
+    }
+
+    #[test]
+    fn an_old_copy_that_cannot_be_removed_is_reported_not_hidden() {
+        let (dir, mut v) = temp_vault("rekey-stuck");
+        v.unlock("a fine, longer passphrase").unwrap();
+        // A folder cannot be overwritten or removed like a file: stands in for a copy that is
+        // locked, read-only or held open by something else.
+        let bak = dir.join("vault.enc.v1.bak");
+        fs::create_dir(&bak).unwrap();
+        fs::write(bak.join("inside"), b"x").unwrap();
+        let changed = v
+            .change_master_password("a fine, longer passphrase", "another fine passphrase")
+            .expect("the password did change, so this is not an error");
+        assert_eq!(changed.old_copy.as_deref(), Some(bak.as_path()));
+        // And it really did: the new password opens the vault, the old one does not.
+        v.lock();
+        assert!(matches!(
+            v.unlock("a fine, longer passphrase"),
+            Err(Error::InvalidPassword)
+        ));
+        v.unlock("another fine passphrase").unwrap();
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
