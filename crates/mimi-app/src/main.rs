@@ -24,6 +24,7 @@ mod reauth;
 mod screenshot;
 mod splash;
 mod style;
+mod tour;
 mod unlock;
 mod updates;
 mod widgets;

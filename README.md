@@ -17,6 +17,7 @@ It is the Rust rewrite of MimiDesktop and reads and writes the same files.
 - **Import and export** (JSON, optionally password-protected), and **LastPass CSV** import.
 - **Backup and restore** as a zip, and a data location you choose.
 - **Locks itself** after inactivity, on minimize, and after repeated wrong passwords.
+- **Welcome tour** of the window the first time, which can be turned off or shown again in Options.
 - **Compatible with MimiDesktop**: vault, export and backup files are interchangeable.
 
 ## Building

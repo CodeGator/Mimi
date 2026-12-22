@@ -73,6 +73,23 @@ impl MimiApp {
                 });
                 ui.add_space(8.0);
                 card(ui, |ui| {
+                    section_title(ui, "Welcome tour");
+                    note(ui, "A short walk through the main parts of the window. It is shown once, when a vault is first made.");
+                    // Ticking it again is the reset: the tour comes the next time the vault is unlocked.
+                    let mut at_unlock = self.config.tour_seen() != Some(true);
+                    if ui
+                        .checkbox(&mut at_unlock, "Show the welcome tour the next time the vault is unlocked")
+                        .changed()
+                    {
+                        self.config.set_tour_seen(!at_unlock);
+                        self.save_config();
+                    }
+                    if ui.button("Show the welcome tour now").clicked() {
+                        self.begin_tour();
+                    }
+                });
+                ui.add_space(8.0);
+                card(ui, |ui| {
                     section_title(ui, "Backup / Restore");
                     note(ui, "Store backups only on trusted, non-shared storage. Do not put backup files in cloud sync folders.");
                     if let Some((text, failed)) = &self.backup_status {

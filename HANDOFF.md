@@ -20,11 +20,15 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
 - Print: the page is never written to a file. `print.rs` serves it once on a random 127.0.0.1 address
   (long random path, Host checked, wiped after serving, dropped after 60 s or on lock) and the default
   browser shows and prints it.
+- Welcome tour (`tour.rs`, ported from Dunbrec's): shown once on a vault made in this version; a vault that
+  already existed counts as seen. Flag `tourSeen` in `config.json`; Options > Welcome tour turns it on/off or shows it
+  now. Scene for screenshots: `--show tour` (`tour3` for the third card). Not tried by hand yet.
 - User guide: `guide.rs` (Help > User guide, F1), in the style of Dunbrec's. Keep it, `docs.rs` and the
   README in step with behaviour changes. Dunbrec's tour is not ported.
 - Dunbrec's guide/tour, updater and docs images are not ported (not in MimiDesktop).
-- The 2.1.0 audit (`docs/audit/`, gitignored) is worked through: all High and Medium findings and
-  L1-L7, L9 and L10 are fixed or accepted. Left: coverage gate in CI, `cargo fuzz` targets, typed
+- The 2.1.0 audit is worked through (its report is deleted): all High and Medium findings are fixed
+  or accepted, and so are the Low ones (L8, a polling watcher, is a won't-fix: it needs `unsafe` or a
+  new dependency). Left: coverage gate in CI, `cargo fuzz` targets, typed
   zeroizing secrets in place of `serde_json::Value` (full fix for M3), tests for the editor, options and
   list screens. Property tests: `crates/mimi-core/tests/properties.rs` (the encrypted-export one is
   `#[ignore]`d: slow) and in `mimi-app` (`Version::parse`, update URL and checksum checks).

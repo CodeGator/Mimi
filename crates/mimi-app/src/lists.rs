@@ -92,7 +92,7 @@ impl MimiApp {
                 self.error.clear();
             }
         }
-        ui.horizontal(|ui| {
+        let tabs = ui.horizontal(|ui| {
             for tab in Tab::ALL {
                 let chosen = self.tab == tab;
                 let text = RichText::new(tab.label()).size(15.5);
@@ -101,14 +101,17 @@ impl MimiApp {
                 } else {
                     text
                 };
-                if ui
-                    .add(egui::Button::selectable(chosen, text).min_size(egui::vec2(88.0, 32.0)))
-                    .clicked()
-                {
+                let button =
+                    ui.add(egui::Button::selectable(chosen, text).min_size(egui::vec2(88.0, 32.0)));
+                if tab == Tab::Options {
+                    crate::tour::mark(ui.ctx(), crate::tour::Spot::Options, button.rect);
+                }
+                if button.clicked() {
                     self.tab = tab;
                 }
             }
         });
+        crate::tour::mark(ui.ctx(), crate::tour::Spot::Tabs, tabs.response.rect);
         ui.add_space(4.0);
         match self.tab {
             Tab::Options => self.options_tab(ui),
@@ -132,7 +135,7 @@ impl MimiApp {
         let selected = state.checked.len();
 
         // First row: what can be done.
-        ui.horizontal(|ui| {
+        let actions = ui.horizontal(|ui| {
             if icon_button(ui, icon::PLUS, w.new, true).clicked() {
                 acts.push(Act::New);
             }
@@ -160,10 +163,11 @@ impl MimiApp {
                 }
             }
         });
+        crate::tour::mark(&ctx, crate::tour::Spot::Actions, actions.response.rect);
 
         // Second row: search, order, count, select.
         let mut reset_page = false;
-        ui.horizontal(|ui| {
+        let search_row = ui.horizontal(|ui| {
             let search = ui.add(
                 egui::TextEdit::singleline(&mut state.query)
                     .hint_text(w.search)
@@ -182,6 +186,7 @@ impl MimiApp {
                     }
                 });
         });
+        crate::tour::mark(&ctx, crate::tour::Spot::Search, search_row.response.rect);
         if reset_page {
             state.page = 1;
         }
@@ -213,7 +218,7 @@ impl MimiApp {
         state.page = page;
         let pagination = total > state.page_size;
         let footer = if pagination { 44.0 } else { 0.0 };
-        egui::ScrollArea::vertical()
+        let list = egui::ScrollArea::vertical()
             .id_salt(("list", tab.index()))
             .auto_shrink([false, false])
             .max_height((ui.available_height() - footer).max(60.0))
@@ -226,6 +231,7 @@ impl MimiApp {
                     row(ui, secret, state, self.copied.as_ref(), &mut acts);
                 }
             });
+        crate::tour::mark(&ctx, crate::tour::Spot::List, list.inner_rect);
 
         if pagination {
             ui.horizontal(|ui| {

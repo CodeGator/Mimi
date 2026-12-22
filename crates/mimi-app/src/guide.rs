@@ -138,6 +138,10 @@ const GUIDE: &[Section] = &[
         text: &[
             "• Theme: Light or Dark. It is remembered.",
             "• Inactivity: how long before the vault locks itself.",
+            "• Welcome tour: a short walk through the window, shown once, the first time a vault \
+             is made. It only points at things and never touches your entries. Show the welcome \
+             tour now starts it again. Tick the box to have it shown the next time you unlock; \
+             untick it to turn it off. Esc leaves the tour at any time.",
             "• Password: changes the master password. You must give the current one. The vault \
              is re-encrypted with a new key and the old password stops working.",
             "• Data location: shows the folder holding the vault. Change storage folder moves \

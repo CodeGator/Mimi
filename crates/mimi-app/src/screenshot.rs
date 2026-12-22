@@ -7,7 +7,7 @@
 //! | Option | Meaning |
 //! |---|---|
 //! | `--width <px>`, `--height <px>` | The window's size (600 by 400 at least) |
-//! | `--show <names>` | Comma-separated: `light`, then one scene: `unlock`, `create`, `notes`, `logins`, `apikeys`, `options`, `editor` (the first login), `newlogin`, `newkey`, `newnote`, `generator`, `password` (change master password), `rules` (the password rules), `reauth` (confirm the master password), `deleteall`, `export`, `delete`, `about`, `guide`, `terms`, `privacy` |
+//! | `--show <names>` | Comma-separated: `light`, then one scene: `unlock`, `create`, `notes`, `logins`, `apikeys`, `options`, `editor` (the first login), `newlogin`, `newkey`, `newnote`, `generator`, `password` (change master password), `rules` (the password rules), `reauth` (confirm the master password), `deleteall`, `export`, `delete`, `about`, `guide`, `terms`, `privacy`, `tour` (or `tour2` to `tour8`: that card of the welcome tour) |
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -282,6 +282,14 @@ impl MimiApp {
                 "guide" => self.guide.open = true,
                 "terms" => self.show_terms = true,
                 "privacy" => self.show_privacy = true,
+                // `tour` is the first card of the welcome tour, `tour3` the third, and so on.
+                tour if tour.starts_with("tour") => {
+                    self.begin_tour();
+                    let card = tour[4..].parse::<usize>().unwrap_or(1);
+                    if let Some(t) = &mut self.tour {
+                        t.step = card.clamp(1, crate::tour::STEPS.len()) - 1;
+                    }
+                }
                 _ => {}
             }
         }

@@ -246,6 +246,10 @@ pub(crate) struct MimiApp {
     /// Pages written for printing, to be deleted.
     pub print_jobs: Vec<crate::print::Handoff>,
     pub shot: Option<crate::screenshot::Shot>,
+    /// The welcome tour, while it is under way.
+    pub tour: Option<crate::tour::Tour>,
+    /// The tour is to start as soon as nothing else is being asked.
+    pub tour_due: bool,
     /// Second copies asking for the window (none in tests and screenshot runs).
     pub show_requests: Option<crate::instance::ShowRequests>,
     title: String,
@@ -328,6 +332,8 @@ impl MimiApp {
             copied: None,
             print_jobs: Vec::new(),
             shot: None,
+            tour: None,
+            tour_due: false,
             show_requests: None,
             title: String::new(),
         }
@@ -383,6 +389,8 @@ impl MimiApp {
         self.unlock.show = false;
         self.unlock.focus = true;
         self.error.clear();
+        self.tour = None;
+        self.tour_due = false;
         self.editor = None;
         self.delete = None;
         self.change_password = None;
@@ -521,7 +529,7 @@ impl MimiApp {
                     self.has_vault = true;
                     self.tab = Tab::Logins;
                     self.last_activity = Instant::now();
-                    let _ = creating;
+                    self.tour_after_unlock(creating);
                 }
                 Err(Error::InvalidPassword) => {
                     self.unlock.error = if self.lockout.failed(Instant::now()) {
@@ -620,7 +628,8 @@ impl MimiApp {
         {
             self.lock();
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&GUIDE_KEYS)) {
+        // The tour has the keys while it is showing.
+        if self.tour.is_none() && ctx.input_mut(|i| i.consume_shortcut(&GUIDE_KEYS)) {
             self.guide.open = true;
         }
         if ctx.input_mut(|i| i.consume_shortcut(&UNLOCK_KEYS)) {
@@ -652,7 +661,7 @@ impl MimiApp {
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        egui::Panel::top("menu").show(ui, |ui| {
+        let bar = egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button("File", |ui| {
                     let can_lock = self.is_unlocked() && self.job.is_none();
@@ -714,6 +723,41 @@ impl MimiApp {
                 });
             });
         });
+        crate::tour::mark(&ctx, crate::tour::Spot::Menu, bar.response.rect);
+    }
+
+    /// Decides, as the vault opens, whether the welcome tour is shown (see `tour::on_unlock`).
+    fn tour_after_unlock(&mut self, creating: bool) {
+        let (start, record) = crate::tour::on_unlock(self.config.tour_seen(), creating);
+        if let Some(seen) = record {
+            self.config.set_tour_seen(seen);
+            self.save_config();
+        }
+        self.tour_due = start;
+    }
+
+    /// Starts the tour now, on the first list.
+    pub(crate) fn begin_tour(&mut self) {
+        self.tab = Tab::Logins;
+        self.tour = Some(crate::tour::Tour::default());
+    }
+
+    /// Draws the tour, if there is one, and does what it was asked. It waits while a message is
+    /// up, so that the message can still be answered.
+    fn show_tour(&mut self, ctx: &Context) {
+        if self.tour_due && self.tour.is_none() && self.message.is_none() && self.is_unlocked() {
+            self.tour_due = false;
+            self.begin_tour();
+        }
+        let Some(tour) = &mut self.tour else { return };
+        let asked = tour.show(ctx);
+        if !tour.go(asked) {
+            self.tour = None;
+        }
+        // The next card is drawn at once, not a frame late.
+        if asked != crate::tour::Move::Stay {
+            ctx.request_repaint();
+        }
     }
 
     /// The windows and questions that float over the screens.
@@ -773,6 +817,8 @@ impl eframe::App for MimiApp {
             self.title = title;
         }
 
+        // The tour points at what is drawn this frame.
+        crate::tour::forget_marks(&ctx);
         self.menu_bar(ui);
         egui::CentralPanel::default().show(ui, |ui| {
             if self.is_unlocked() {
@@ -784,6 +830,7 @@ impl eframe::App for MimiApp {
         self.dialogs(&ctx);
         self.guide.show(&ctx);
         self.update_window(&ctx);
+        self.show_tour(&ctx);
         crate::docs::show(&ctx, &crate::docs::TERMS, &mut self.show_terms);
         crate::docs::show(&ctx, &crate::docs::PRIVACY, &mut self.show_privacy);
         crate::about::show(&ctx, &mut self.about, &mut self.show_about);

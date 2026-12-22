@@ -165,6 +165,17 @@ impl Config {
         self.map.insert("theme".into(), word.into());
     }
 
+    /// Whether the welcome tour has been dealt with: `None` until Mimi has decided (settings from
+    /// before the tour say nothing), `Some(false)` when the person asked to see it again.
+    pub fn tour_seen(&self) -> Option<bool> {
+        self.map.get("tourSeen").and_then(Value::as_bool)
+    }
+
+    /// Records that the tour was shown (or skipped), or that it is wanted again.
+    pub fn set_tour_seen(&mut self, seen: bool) {
+        self.map.insert("tourSeen".into(), seen.into());
+    }
+
     /// Minutes of inactivity before locking: one of [`IDLE_LOCK_CHOICES`]; 0 is never.
     pub fn idle_lock_minutes(&self) -> u32 {
         self.map
@@ -273,6 +284,16 @@ mod tests {
         assert_eq!(c.idle_lock_minutes(), 10, "7 is not a choice");
         c.set_idle_lock_minutes(0);
         assert_eq!(c.idle_lock_minutes(), 0);
+    }
+
+    #[test]
+    fn the_tour_flag_is_unknown_until_set() {
+        let mut c = Config::default();
+        assert_eq!(c.tour_seen(), None);
+        c.set_tour_seen(true);
+        assert_eq!(c.tour_seen(), Some(true));
+        c.set_tour_seen(false);
+        assert_eq!(c.tour_seen(), Some(false));
     }
 
     #[test]
