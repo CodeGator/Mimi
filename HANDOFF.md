@@ -8,8 +8,8 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
 
 - `mimi-core`: done and tested (crypto, vault formats 1 and 2, export/import, LastPass CSV,
   merge, backup zip, config, query/paging/expiry, password strength/generator, lockout).
-  Compatibility is checked two ways: fixtures made by MimiDesktop's Node code open in Rust
-  (`tests/compat.rs`), and Mimi's output opens in MimiDesktop's code (`tools/compat.mjs check`).
+  Existing files must keep opening: fixtures made by MimiDesktop's code are regression tests
+  (`tests/compat.rs`). MimiDesktop itself no longer matters.
 - `mimi-app`: all screens and flows written and compiled; checked by `--screenshot` only, **not yet
   used by hand for a long time**. Expect rough edges.
 - Repo setup copied from Dunbrec.

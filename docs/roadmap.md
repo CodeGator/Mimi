@@ -59,11 +59,10 @@ No vault format change:
 - [ ] Search and organization: saved filters, favourites, sort options, keyboard shortcuts for copy
   username and copy password (check what the UI already has first).
 
-Need a compatibility decision first (new entry fields):
+New entry fields (MimiDesktop compatibility no longer matters; current 2.x vaults must still open):
 
-- [ ] Tags, folders, notes, attachments, password history, TOTP codes. First find out whether
-  MimiDesktop keeps unknown JSON fields on a round trip. If it drops them, a vault opened there loses
-  data silently. Options: end MimiDesktop compatibility at 2.x, or keep the extras in a sidecar file.
+- [ ] Tags, folders, notes, attachments, password history, TOTP codes. Needs a vault format step that
+  older 2.x vaults can be upgraded to without loss, and that is agreed first.
   - TOTP (offline, HMAC-SHA1 over a time counter) is the standout; it would follow the same copy and
     clipboard rules.
 

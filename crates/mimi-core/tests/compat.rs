@@ -1,16 +1,15 @@
-//! Compatibility with MimiDesktop (the Electron app).
+//! Regression files from MimiDesktop (the Electron app Mimi replaces).
 //!
-//! `tests/fixtures` holds files that MimiDesktop's own code wrote (`node tools/compat.mjs make`):
-//! these tests open them. The last test writes files into `target/tmp/compat` for MimiDesktop's
-//! code to open (`node tools/compat.mjs check`), so that both directions are checked.
+//! `tests/fixtures` holds files that MimiDesktop's own code wrote: these tests open them, so that
+//! files in the old formats keep opening. Never regenerate them to make a test pass.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use mimi_core::Error;
 use mimi_core::exchange::{self, ExportKind, Read};
 use mimi_core::secret::{Fields, Kind};
 use mimi_core::vault::Vault;
-use mimi_core::{Error, backup, config};
 
 const MASTER: &str = "compat master pw ✓ 1";
 const EXPORT_PW: &str = "export pw ✓";
@@ -145,63 +144,4 @@ fn reads_exports_written_by_mimidesktop() {
         ),
         "type is checked after the password"
     );
-}
-
-/// Writes what Mimi makes, for `node tools/compat.mjs check` to open.
-#[test]
-fn writes_files_for_mimidesktop_to_open() {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("compat");
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap();
-
-    let mut v = Vault::new(dir.join("vault.enc"));
-    v.unlock(MASTER).unwrap();
-    let login = v
-        .create_secret(
-            Kind::Login,
-            "Mail ✓",
-            &Fields {
-                url: "https://m".into(),
-                username: "u".into(),
-                password: PASSWORD.into(),
-                comments: "a\nb".into(),
-                ..Fields::default()
-            },
-        )
-        .unwrap();
-    v.create_secret(
-        Kind::Note,
-        "note",
-        &Fields {
-            note: "text".into(),
-            ..Fields::default()
-        },
-    )
-    .unwrap();
-    v.create_secret(
-        Kind::ApiKey,
-        "key",
-        &Fields {
-            key: "sk".into(),
-            expires_on: "2031-02-03".into(),
-            ..Fields::default()
-        },
-    )
-    .unwrap();
-    v.lock();
-
-    let text = exchange::export(ExportKind::Logins, &[&login], Some(EXPORT_PW)).unwrap();
-    fs::write(dir.join("export-encrypted.json"), text).unwrap();
-
-    let mut settings = config::Config::default();
-    settings.set_theme(config::Theme::Light);
-    settings.save(&dir.join("config.json")).unwrap();
-    backup::write(
-        &dir.join("backup.zip"),
-        &[
-            (&dir.join("vault.enc"), "vault.enc"),
-            (&dir.join("config.json"), "config.json"),
-        ],
-    )
-    .unwrap();
 }

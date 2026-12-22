@@ -23,13 +23,11 @@ powershell -ExecutionPolicy Bypass -File tools\build-installer.ps1
 
 `mimi-core` has no GUI dependency, so all file-format behaviour is tested without a window.
 
-## Compatibility with MimiDesktop
+## File compatibility
 
-- `cargo test -p mimi-core` opens fixtures made by MimiDesktop's real code
-  (`crates/mimi-core/tests/fixtures`) and writes files to `target/tmp/compat`.
-- `node tools/compat.mjs check <path-to-MimiDesktop> target/tmp/compat` opens those files with
-  MimiDesktop's own code. `node tools/compat.mjs make <MimiDesktop> <dir>` makes new fixtures
-  (only when MimiDesktop itself changes its format).
+MimiDesktop compatibility is no longer a goal, but files Mimi 2.x has written must keep opening.
+`cargo test -p mimi-core` opens the fixtures in `crates/mimi-core/tests/fixtures` (made by
+MimiDesktop's code, kept as regression files).
 
 ## Property tests
 

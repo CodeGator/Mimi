@@ -9,14 +9,14 @@ code works). This file holds the rules that must never be missed, above all how 
   suggest none. New *version* branches are made only by a release (below).
 - **Version branches stay separate.** Never merge, or suggest merging, an older version branch
   into a newer one.
-- **Files stay compatible with MimiDesktop** (the Electron app this one replaces): the vault
-  (`vault.enc`, formats 1 and 2), export files, backup zips and `config.json`. Never change a
-  byte-level detail (KDF parameters, AAD, field names, JSON key order) without running
-  `cargo test -p mimi-core` and, for the Node cross-check, `tools/compat.mjs` (see
-  `docs/development.md`). The fixtures in `crates/mimi-core/tests/fixtures` were made by
-  MimiDesktop's own code: never regenerate them to make a test pass.
+- **Files written by Mimi 2.x must keep opening:** the vault (`vault.enc`, formats 1 and 2), export
+  files, backup zips and `config.json`. MimiDesktop compatibility is no longer a goal, but never
+  change a byte-level detail (KDF parameters, AAD, field names, JSON key order), or make a feature
+  that an existing file cannot be upgraded to, without asking the owner first, and run
+  `cargo test -p mimi-core`. The fixtures in `crates/mimi-core/tests/fixtures` (made by
+  MimiDesktop's code) are regression files: never regenerate them to make a test pass.
 - **Never run, test or experiment against the owner's real vaults** (MimiDesktop's or Mimi's own).
-  Tests, screenshots and the Node tool use scratch folders under `target/` or the temp folder only;
+  Tests and screenshots use scratch folders under `target/` or the temp folder only;
   test runs of the app use `--data <scratch folder>`.
 - **Mimi finds and migrates nothing.** Its own folder is `%APPDATA%\Mimi`; the data location is
   configurable. No code that looks for MimiDesktop's or any other app's folders.
