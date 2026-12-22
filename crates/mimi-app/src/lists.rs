@@ -114,6 +114,7 @@ impl MimiApp {
         crate::tour::mark(ui.ctx(), crate::tour::Spot::Tabs, tabs.response.rect);
         ui.add_space(4.0);
         match self.tab {
+            Tab::Health => self.health_tab(ui),
             Tab::Options => self.options_tab(ui),
             tab => self.list_panel(ui, tab),
         }

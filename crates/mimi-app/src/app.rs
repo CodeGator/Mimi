@@ -34,17 +34,25 @@ pub(crate) enum Tab {
     Notes,
     Logins,
     ApiKeys,
+    Health,
     Options,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 4] = [Tab::Notes, Tab::Logins, Tab::ApiKeys, Tab::Options];
+    pub(crate) const ALL: [Tab; 5] = [
+        Tab::Notes,
+        Tab::Logins,
+        Tab::ApiKeys,
+        Tab::Health,
+        Tab::Options,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Tab::Notes => "Notes",
             Tab::Logins => "Logins",
             Tab::ApiKeys => "API keys",
+            Tab::Health => "Health",
             Tab::Options => "Options",
         }
     }
@@ -55,7 +63,7 @@ impl Tab {
             Tab::Notes => Some(Kind::Note),
             Tab::Logins => Some(Kind::Login),
             Tab::ApiKeys => Some(Kind::ApiKey),
-            Tab::Options => None,
+            Tab::Health | Tab::Options => None,
         }
     }
 
@@ -64,7 +72,7 @@ impl Tab {
         match self {
             Tab::Notes => 0,
             Tab::Logins => 1,
-            Tab::ApiKeys | Tab::Options => 2,
+            Tab::ApiKeys | Tab::Health | Tab::Options => 2,
         }
     }
 

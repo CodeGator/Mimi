@@ -85,6 +85,17 @@ const GUIDE: &[Section] = &[
         ],
     },
     Section {
+        title: "Password health",
+        text: &[
+            "The Health tab lists logins that share a password, logins with a weak password \
+             (short, or a common word), logins not saved for a year or more, and API keys that \
+             have expired or end within 30 days, each with a count. Click a name to open it.",
+            "It is worked out on your computer from what is open now. Nothing is sent anywhere \
+             and no password is shown. \"Old\" counts from the last time the login was saved, so \
+             any edit resets it.",
+        ],
+    },
+    Section {
         title: "Import and export",
         text: &[
             "## Export",

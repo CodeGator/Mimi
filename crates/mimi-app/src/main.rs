@@ -15,6 +15,7 @@ mod editor;
 mod flows;
 mod fonts;
 mod guide;
+mod health;
 mod instance;
 mod job;
 mod lists;

@@ -7,7 +7,7 @@
 //! | Option | Meaning |
 //! |---|---|
 //! | `--width <px>`, `--height <px>` | The window's size (600 by 400 at least) |
-//! | `--show <names>` | Comma-separated: `light`, then one scene: `unlock`, `create`, `notes`, `logins`, `apikeys`, `options`, `editor` (the first login), `newlogin`, `newkey`, `newnote`, `generator`, `password` (change master password), `rules` (the password rules), `reauth` (confirm the master password), `deleteall`, `export`, `delete`, `about`, `guide`, `terms`, `privacy`, `tour` (or `tour2` to `tour8`: that card of the welcome tour) |
+//! | `--show <names>` | Comma-separated: `light`, then one scene: `unlock`, `create`, `notes`, `logins`, `apikeys`, `health`, `options`, `editor` (the first login), `newlogin`, `newkey`, `newnote`, `generator`, `password` (change master password), `rules` (the password rules), `reauth` (confirm the master password), `deleteall`, `export`, `delete`, `about`, `guide`, `terms`, `privacy`, `tour` (or `tour2` to `tour8`: that card of the welcome tour) |
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -236,6 +236,7 @@ impl MimiApp {
                 "notes" => self.tab = Tab::Notes,
                 "logins" => self.tab = Tab::Logins,
                 "apikeys" => self.tab = Tab::ApiKeys,
+                "health" => self.tab = Tab::Health,
                 "options" => self.tab = Tab::Options,
                 "editor" => {
                     if let Some(id) = &first_login {

@@ -48,8 +48,8 @@ The one place for features and future work. Being listed here does not mean it i
 
 No vault format change:
 
-- [ ] Password health report: reused, weak, old and expiring passwords, with counts. Offline, on data
-  already in memory; reuses `password.rs` and the expiry logic.
+- [x] Password health report (Health tab): reused, weak, old and expiring, with counts, from data in memory
+  (`health.rs` in `mimi-core`).
 - [ ] More import formats: Bitwarden, KeePass CSV, 1Password, Chrome/Edge CSV. Each is a small parser in
   `mimi-core` with fixtures.
 - [ ] Automatic encrypted backups (scheduled or on lock) with a retention count, and a "verify backup"

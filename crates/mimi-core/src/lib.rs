@@ -14,6 +14,7 @@
 //! - [`config`]: `config.json` and where the data lives.
 //! - [`query`]: search, sort, paging and API key expiry.
 //! - [`password`]: password strength and the password generator.
+//! - [`health`]: the password health report (reused, weak, old, expiring).
 //! - [`lockout`]: the limit on wrong master passwords.
 
 pub mod atomic;
@@ -22,6 +23,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod exchange;
+pub mod health;
 pub mod lastpass;
 pub mod lockout;
 pub mod merge;
