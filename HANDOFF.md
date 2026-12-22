@@ -1,8 +1,8 @@
 # Handoff
 
-Mimi 2.3.0 (2.2.0 is released): a Rust/egui rewrite of MimiDesktop (Electron, v1.4.0) as a feature-for-feature port,
+Mimi 2.4.0 (2.3.0 is released): a Rust/egui rewrite of MimiDesktop (Electron, v1.4.0) as a feature-for-feature port,
 whose vault, export, backup and settings files it still reads and writes as MimiDesktop does (as of 2.1.0; pre-2.0 compatibility is no longer a goal, but the vaults Mimi writes now must not be broken without asking). Patterned on the Dunbrec repo (layout, lints, CI, installer).
-Current version branch: `2.3.0` (unreleased). Releases follow "Release to GitHub" in `CLAUDE.md`.
+Current version branch: `2.4.0` (unreleased). Releases follow "Release to GitHub" in `CLAUDE.md`.
 
 ## Status
 
