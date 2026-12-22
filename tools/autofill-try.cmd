@@ -9,7 +9,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\autofill-dev.ps1 || ex
 set "SCRATCH=%TEMP%\mimi-autofill-try"
 if not exist "%SCRATCH%\vault.enc" cargo run -q -p mimi-core --example seed_demo -- "%SCRATCH%"
 set "MIMI_AUTOFILL_KEY_DIR=%CD%\target\autofill-dev\key"
-start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%" --autofill-prototype
+if not exist "%SCRATCH%\config.json" echo {"autofillOn":true}> "%SCRATCH%\config.json"
+start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%"
 echo.
 echo Mimi is starting over a scratch vault, not yours. Unlock it with: demo master password
 echo In Chrome: chrome://extensions, turn on Developer mode, Load unpacked, choose:

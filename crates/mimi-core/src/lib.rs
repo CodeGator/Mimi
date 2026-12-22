@@ -13,6 +13,7 @@
 //! - [`atomic`]: writing a file so that a crash cannot leave half of it.
 //! - [`config`]: `config.json` and where the data lives.
 //! - [`query`]: search, sort, paging and API key expiry.
+//! - [`pairing`]: which browsers may ask for logins.
 //! - [`password`]: password strength and the password generator.
 //! - [`health`]: the password health report (reused, weak, old, expiring).
 //! - [`autofill`]: the messages between the browser extension, its helper and Mimi.
@@ -29,6 +30,7 @@ pub mod health;
 pub mod lastpass;
 pub mod lockout;
 pub mod merge;
+pub mod pairing;
 pub mod password;
 pub mod query;
 pub mod secret;

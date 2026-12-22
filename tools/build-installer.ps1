@@ -18,7 +18,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 Write-Host "Building release executable..."
-cargo build --release --locked -p mimi-app
+cargo build --release --locked -p mimi-app -p mimi-host
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 # Version from the workspace manifest (MSI versions are major.minor.patch).

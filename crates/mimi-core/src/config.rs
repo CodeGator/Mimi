@@ -176,6 +176,39 @@ impl Config {
         self.map.insert("tourSeen".into(), seen.into());
     }
 
+    /// Whether browser autofill is turned on. Off until the person turns it on.
+    pub fn autofill_on(&self) -> bool {
+        self.map
+            .get("autofillOn")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
+    /// Turns browser autofill on or off.
+    pub fn set_autofill_on(&mut self, on: bool) {
+        self.map.insert("autofillOn".into(), on.into());
+    }
+
+    /// The browsers paired for autofill (only a hash of each one's secret). Entries that cannot be
+    /// read are left out.
+    pub fn autofill_clients(&self) -> Vec<crate::pairing::Client> {
+        self.map
+            .get("autofillClients")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| serde_json::from_value(v.clone()).ok())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Records the paired browsers.
+    pub fn set_autofill_clients(&mut self, clients: &[crate::pairing::Client]) {
+        let list = serde_json::to_value(clients).unwrap_or(Value::Array(Vec::new()));
+        self.map.insert("autofillClients".into(), list);
+    }
+
     /// Minutes of inactivity before locking: one of [`IDLE_LOCK_CHOICES`]; 0 is never.
     pub fn idle_lock_minutes(&self) -> u32 {
         self.map

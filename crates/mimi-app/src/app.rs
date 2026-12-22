@@ -263,6 +263,10 @@ pub(crate) struct MimiApp {
     /// Browser autofill (`autofill.rs`): the pipe's requests, and the one waiting for an answer.
     pub autofill: Option<crate::autofill::Link>,
     pub autofill_prompt: Option<crate::autofill::Prompt>,
+    /// The browsers paired for autofill, shared with the pipe's threads.
+    pub pairings: std::sync::Arc<std::sync::Mutex<mimi_core::pairing::Pairings>>,
+    /// The pairing code is on the screen.
+    pub pairing_open: bool,
     title: String,
 }
 
@@ -299,6 +303,7 @@ impl MimiApp {
             .as_ref()
             .map(|problem| settings_problem(&folder, problem));
         let config = loaded.config;
+        let paired = mimi_core::pairing::Pairings::new(config.autofill_clients());
         ctx.set_theme(egui_theme(config.theme()));
         let vault = Vault::new(folder.vault_path(&config));
         let has_vault = vault.exists();
@@ -348,6 +353,8 @@ impl MimiApp {
             show_requests: None,
             autofill: None,
             autofill_prompt: None,
+            pairings: std::sync::Arc::new(std::sync::Mutex::new(paired)),
+            pairing_open: false,
             title: String::new(),
         }
     }
@@ -789,6 +796,7 @@ impl MimiApp {
         self.editor_dialog(ctx);
         self.delete_dialog(ctx);
         self.autofill_dialog(ctx);
+        self.pairing_dialog(ctx);
         self.reauth_dialog(ctx);
         self.change_password_dialog(ctx);
         self.export_dialogs(ctx);

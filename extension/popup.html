@@ -1,10 +1,17 @@
 <!doctype html>
 <meta charset="utf-8">
 <style>
-  body { font: 14px system-ui, sans-serif; margin: 12px; min-width: 280px; }
-  button { font: inherit; padding: 6px 12px; }
+  body { font: 14px system-ui, sans-serif; margin: 12px; min-width: 300px; }
+  button, input { font: inherit; padding: 6px 10px; }
+  input { width: 8em; letter-spacing: .15em; }
   #out { margin: 10px 0 0; }
+  [hidden] { display: none; }
 </style>
-<button id="fill">Fill this page from Mimi</button>
+<div id="fillbox"><button id="fill">Fill this page from Mimi</button></div>
+<div id="pairbox" hidden>
+  <p>In Mimi, open Options, then Browser autofill, then Pair a browser. Type the code here.</p>
+  <input id="code" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="123456">
+  <button id="pair">Pair</button>
+</div>
 <p id="out">Mimi asks you to confirm in its own window.</p>
 <script src="popup.js"></script>

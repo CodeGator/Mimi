@@ -1,21 +1,29 @@
 //! Browser autofill, Mimi's side. See `docs/autofill.md`.
 //!
 //! The browser extension's helper (`mimi-host`) connects to a pipe that only this user can open
-//! and proves that the server is Mimi (see `mimi_core::autofill`). A `find` request for a site
-//! comes here, to the window: nothing goes back to the browser until the vault is unlocked, a
-//! login matches the site exactly, and the user has pressed Fill in a dialog for that request.
+//! and proves that the server is Mimi (see `mimi_core::autofill`). A `find` request comes here, to
+//! the window, and is answered only for a browser that was paired, and only after the vault is
+//! unlocked, a login matches the site exactly, and the user has pressed Fill in a dialog for that
+//! request. Pairing is by a code that Mimi shows (Options > Browser autofill).
 //!
-//! This is a prototype: it starts only with `--autofill-prototype`.
+//! Autofill is off until it is turned on in Options. Turning it on opens the pipe and tells Chrome
+//! where the helper is; turning it off closes the pipe and takes that away.
 
 use std::io::{BufReader, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{Context, RichText, ViewportCommand};
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName, prelude::*};
-use mimi_core::autofill::{
-    Found, Key, Login, answer, key_dir, login_matches, pipe_name, read_line,
+use interprocess::local_socket::traits::Listener as _;
+use interprocess::local_socket::{
+    GenericNamespaced, ListenerNonblockingMode, ListenerOptions, ToNsName,
 };
+use mimi_core::autofill::{
+    Found, Handler, Key, Login, PairError, answer, key_dir, login_matches, pipe_name, read_line,
+};
+use mimi_core::pairing::Pairings;
 use mimi_core::secret::{Kind, keys};
 use zeroize::Zeroizing;
 
@@ -28,6 +36,22 @@ const MAX_CONNECTIONS: usize = 4;
 const DECIDE_TIME: Duration = Duration::from_secs(30);
 /// A little longer: how long the pipe thread waits for the window before giving up on it.
 const WAIT_TIME: Duration = Duration::from_secs(40);
+/// How often the pipe's thread looks for a connection, and for the order to stop.
+const LOOK_EVERY: Duration = Duration::from_millis(50);
+
+/// The name Chrome knows the helper by.
+const HOST_NAME: &str = "com.codegator.mimi";
+/// The extensions that may start the helper. (The development extension's ID follows from the `key`
+/// in `extension/manifest.json`; a published one will have its own.)
+const EXTENSION_IDS: &[&str] = &["jjgmjfajnccfgpbjancpfoflmpapkfia"];
+
+/// What the pipe's threads tell the window.
+enum Msg {
+    /// A request for a login.
+    Ask(Ask),
+    /// A browser has paired: the list is to be saved.
+    Paired,
+}
 
 /// A request for a login, passed from the pipe's thread to the window.
 pub(crate) struct Ask {
@@ -35,8 +59,17 @@ pub(crate) struct Ask {
     reply: Sender<Found>,
 }
 
-/// The window's end of the pipe.
-pub(crate) struct Link(Receiver<Ask>);
+/// The window's end of the pipe. Dropping it closes the pipe.
+pub(crate) struct Link {
+    from_pipe: Receiver<Msg>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
 
 /// A login that could be given, as the dialog lists it. No password.
 pub(crate) struct Candidate {
@@ -61,6 +94,45 @@ impl Prompt {
     }
 }
 
+/// What the pipe's threads answer with: the window for logins, the pairings for who may ask.
+struct Bridge {
+    to_window: Sender<Msg>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    pairings: Arc<Mutex<Pairings>>,
+}
+
+impl Handler for Bridge {
+    fn find(&self, origin: &str) -> Found {
+        let (reply, answered) = mpsc::channel();
+        let ask = Ask {
+            origin: origin.to_owned(),
+            reply,
+        };
+        if self.to_window.send(Msg::Ask(ask)).is_err() {
+            return Found::Busy;
+        }
+        (self.wake)();
+        // Waiting for the user: the answer comes when they press a button, or the time is up.
+        answered.recv_timeout(WAIT_TIME).unwrap_or(Found::Declined)
+    }
+
+    fn paired(&self, secret: &str) -> bool {
+        self.pairings.lock().is_ok_and(|p| p.knows(secret))
+    }
+
+    fn pair(&self, code: &str, name: &str) -> Result<Zeroizing<String>, PairError> {
+        let now_ms = mimi_core::secret::now_ms();
+        let secret = self
+            .pairings
+            .lock()
+            .map_err(|_| PairError::NotOpen)?
+            .complete(code, name, Instant::now(), now_ms)?;
+        let _ = self.to_window.send(Msg::Paired);
+        (self.wake)();
+        Ok(secret)
+    }
+}
+
 /// Who may open the pipe: its owner, and nobody else (the default also lets everyone read).
 #[cfg(windows)]
 fn only_me() -> std::io::Result<interprocess::os::windows::security_descriptor::SecurityDescriptor>
@@ -71,72 +143,69 @@ fn only_me() -> std::io::Result<interprocess::os::windows::security_descriptor::
 
 /// Starts to listen. `wake` is called when a request needs the window. Fails if the pipe could not
 /// be made (for instance, another program has the name).
-pub(crate) fn start(wake: impl Fn() + Send + Sync + 'static) -> std::io::Result<Link> {
+pub(crate) fn start(
+    pairings: Arc<Mutex<Pairings>>,
+    wake: impl Fn() + Send + Sync + 'static,
+) -> std::io::Result<Link> {
     let dir = key_dir().ok_or_else(|| std::io::Error::other("no folder for the key"))?;
-    start_named(&pipe_name(), Key::load_or_create(&dir)?, wake)
+    start_named(&pipe_name(), Key::load_or_create(&dir)?, pairings, wake)
 }
 
 /// Listens on the pipe `name`, proving itself with `key`.
 fn start_named(
     name: &str,
     key: Key,
+    pairings: Arc<Mutex<Pairings>>,
     wake: impl Fn() + Send + Sync + 'static,
 ) -> std::io::Result<Link> {
-    let key = std::sync::Arc::new(key);
-    let wake = std::sync::Arc::new(wake);
-    let (to_window, from_pipe) = mpsc::channel::<Ask>();
+    let key = Arc::new(key);
+    let (to_window, from_pipe) = mpsc::channel::<Msg>();
+    let bridge = Arc::new(Bridge {
+        to_window,
+        wake: Arc::new(wake),
+        pairings,
+    });
     let name = name.to_ns_name::<GenericNamespaced>()?;
-    let options = ListenerOptions::new().name(name);
+    let options = ListenerOptions::new()
+        .name(name)
+        .nonblocking(ListenerNonblockingMode::Accept);
     #[cfg(windows)]
     let options = {
         use interprocess::os::windows::local_socket::ListenerOptionsExt;
         options.security_descriptor(only_me()?)
     };
     let listener = options.create_sync()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
     std::thread::Builder::new()
         .name("mimi-autofill".into())
         .spawn(move || {
-            let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            for stream in listener.incoming().flatten() {
-                use std::sync::atomic::Ordering::Relaxed;
-                if active.load(Relaxed) >= MAX_CONNECTIONS {
+            let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            while !stopped.load(Ordering::Relaxed) {
+                let Ok(stream) = listener.accept() else {
+                    std::thread::sleep(LOOK_EVERY);
+                    continue;
+                };
+                if active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
                     continue;
                 }
-                active.fetch_add(1, Relaxed);
-                let (active, key) = (active.clone(), key.clone());
-                let (to_window, wake) = (to_window.clone(), wake.clone());
+                active.fetch_add(1, Ordering::Relaxed);
+                let (active, key, bridge) = (active.clone(), key.clone(), bridge.clone());
                 std::thread::spawn(move || {
-                    serve(stream, &key, &to_window, &*wake);
-                    active.fetch_sub(1, Relaxed);
+                    serve(stream, &key, &*bridge);
+                    active.fetch_sub(1, Ordering::Relaxed);
                 });
             }
+            // The listener ends here, and with it the pipe.
         })?;
-    Ok(Link(from_pipe))
+    Ok(Link { from_pipe, stop })
 }
 
 /// Answers the requests of one connection, a line each, until it ends.
-fn serve(
-    stream: interprocess::local_socket::Stream,
-    key: &Key,
-    to_window: &Sender<Ask>,
-    wake: &dyn Fn(),
-) {
-    // Asks the window, and waits for the user.
-    let find = |origin: &str| {
-        let (reply, answered) = mpsc::channel();
-        let ask = Ask {
-            origin: origin.to_owned(),
-            reply,
-        };
-        if to_window.send(ask).is_err() {
-            return Found::Busy;
-        }
-        wake();
-        answered.recv_timeout(WAIT_TIME).unwrap_or(Found::Declined)
-    };
+fn serve(stream: interprocess::local_socket::Stream, key: &Key, handler: &dyn Handler) {
     let mut reader = BufReader::new(stream);
     while let Ok(Some(request)) = read_line(&mut reader) {
-        let mut reply = answer(&request, key, &find);
+        let mut reply = answer(&request, key, handler);
         reply.push(b'\n');
         if reader.get_mut().write_all(&reply).is_err() || reader.get_mut().flush().is_err() {
             break;
@@ -144,9 +213,130 @@ fn serve(
     }
 }
 
+/// Tells Chrome where the helper is, for this user: a manifest in `folder`, and the registry value
+/// that points to it. The helper is `mimi-host.exe` beside Mimi.
+#[cfg(windows)]
+pub(crate) fn register(folder: &std::path::Path) -> Result<(), String> {
+    if dev_run() {
+        return Ok(());
+    }
+    let host = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join("mimi-host.exe")))
+        .filter(|p| p.is_file())
+        .ok_or("mimi-host.exe was not found next to Mimi.")?;
+    let dir = folder.join("autofill");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let origins: Vec<String> = EXTENSION_IDS
+        .iter()
+        .map(|id| format!("chrome-extension://{id}/"))
+        .collect();
+    let manifest = serde_json::json!({
+        "name": HOST_NAME,
+        "description": "Mimi: gives the browser extension a login you confirm in Mimi",
+        "path": host,
+        "type": "stdio",
+        "allowed_origins": origins,
+    });
+    let path = dir.join(format!("{HOST_NAME}.json"));
+    mimi_core::atomic::write(
+        &path,
+        serde_json::to_string_pretty(&manifest)
+            .map_err(|e| e.to_string())?
+            .as_bytes(),
+    )
+    .map_err(|e| e.to_string())?;
+    windows_registry::CURRENT_USER
+        .create(host_key())
+        .and_then(|key| key.set_string("", path.to_string_lossy()))
+        .map_err(|e| e.to_string())
+}
+
+/// Takes that away again.
+#[cfg(windows)]
+pub(crate) fn unregister() {
+    if dev_run() {
+        return;
+    }
+    let _ = windows_registry::CURRENT_USER.remove_tree(host_key());
+}
+
+/// A run with its own key folder (`tools/autofill-try.cmd`, tests) leaves Chrome's registration to the
+/// script that made it: Mimi would point it at a key folder the helper does not look in.
+#[cfg(windows)]
+fn dev_run() -> bool {
+    std::env::var_os(mimi_core::autofill::KEY_DIR_VAR).is_some_and(|v| !v.is_empty())
+}
+
+#[cfg(windows)]
+fn host_key() -> String {
+    format!(r"Software\Google\Chrome\NativeMessagingHosts\{HOST_NAME}")
+}
+
+#[cfg(not(windows))]
+pub(crate) fn register(_folder: &std::path::Path) -> Result<(), String> {
+    Err("Browser autofill is only available on Windows.".to_owned())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn unregister() {}
+
 impl MimiApp {
-    /// Takes the requests that have come in: answers those that need no question, and shows the
-    /// dialog for one.
+    /// Opens the pipe if autofill is on, as at start. A problem is shown at the top of the window.
+    pub(crate) fn start_autofill(&mut self, ctx: &Context) {
+        if self.autofill.is_some() || !self.config.autofill_on() {
+            return;
+        }
+        let ctx = ctx.clone();
+        match start(self.pairings.clone(), move || {
+            ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }) {
+            Ok(link) => {
+                self.autofill = Some(link);
+                if let Err(e) = register(self.folder.path()) {
+                    self.fail(format!("Browser autofill could not be set up: {e}"));
+                }
+            }
+            Err(e) => self.fail(format!(
+                "Browser autofill could not start (is another copy of Mimi, or another program, using its pipe?): {e}"
+            )),
+        }
+    }
+
+    /// Turns autofill on or off, as Options says.
+    pub(crate) fn set_autofill(&mut self, ctx: &Context, on: bool) {
+        self.config.set_autofill_on(on);
+        self.save_config();
+        if on {
+            self.start_autofill(ctx);
+            if self.autofill.is_none() {
+                // It could not start: leave it off, so that Options tells the truth.
+                self.config.set_autofill_on(false);
+                self.save_config();
+            }
+        } else {
+            self.autofill = None;
+            self.drop_autofill_prompt(Found::Declined);
+            if let Ok(mut p) = self.pairings.lock() {
+                p.close();
+            }
+            unregister();
+        }
+    }
+
+    /// Writes the paired browsers to the settings.
+    pub(crate) fn save_pairings(&mut self) {
+        let clients = self
+            .pairings
+            .lock()
+            .map(|p| p.clients().to_vec())
+            .unwrap_or_default();
+        self.config.set_autofill_clients(&clients);
+        self.save_config();
+    }
+
+    /// Takes what the pipe has sent: answers the requests that need no question, shows the dialog
+    /// for one, and saves a new pairing.
     pub(crate) fn poll_autofill(&mut self, ctx: &Context) {
         if let Some(prompt) = &self.autofill_prompt {
             if Instant::now() >= prompt.deadline {
@@ -162,12 +352,20 @@ impl MimiApp {
                 );
             }
         }
-        let asks: Vec<Ask> = self
+        let msgs: Vec<Msg> = self
             .autofill
             .as_ref()
-            .map(|link| link.0.try_iter().collect())
+            .map(|link| link.from_pipe.try_iter().collect())
             .unwrap_or_default();
-        for ask in asks {
+        for msg in msgs {
+            let ask = match msg {
+                Msg::Paired => {
+                    self.save_pairings();
+                    ctx.request_repaint();
+                    continue;
+                }
+                Msg::Ask(ask) => ask,
+            };
             if self.autofill_prompt.is_some() || self.job.is_some() {
                 let _ = ask.reply.send(Found::Busy);
             } else if !self.is_unlocked() {
@@ -188,6 +386,16 @@ impl MimiApp {
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                     ctx.request_repaint();
                 }
+            }
+        }
+        // The window that shows the pairing code counts the time down.
+        if self.pairing_open
+            && let Ok(p) = self.pairings.lock()
+        {
+            if p.code(Instant::now()).is_some() {
+                ctx.request_repaint_after(Duration::from_secs(1));
+            } else {
+                self.pairing_open = false;
             }
         }
     }
@@ -258,6 +466,110 @@ impl MimiApp {
         }
     }
 
+    /// The Options card for browser autofill: on or off, the paired browsers, and pairing another.
+    pub(crate) fn autofill_card(&mut self, ui: &mut egui::Ui) {
+        use crate::widgets::{card, note, section_title};
+        let ctx = ui.ctx().clone();
+        card(ui, |ui| {
+            section_title(ui, "Browser autofill");
+            note(
+                ui,
+                "Fill logins in Chrome through the Mimi extension. Each time, Mimi asks you to \
+                 confirm in this window before anything is sent to the browser. Only browsers \
+                 you pair can ask.",
+            );
+            let mut on = self.config.autofill_on();
+            if ui.checkbox(&mut on, "Allow browser autofill").changed() {
+                self.set_autofill(&ctx, on);
+            }
+            if !self.config.autofill_on() {
+                return;
+            }
+            ui.add_space(6.0);
+            let clients = self
+                .pairings
+                .lock()
+                .map(|p| p.clients().to_vec())
+                .unwrap_or_default();
+            if clients.is_empty() {
+                note(ui, "No browser is paired yet.");
+            }
+            let mut revoke = None;
+            for c in &clients {
+                ui.horizontal(|ui| {
+                    ui.label(&c.name);
+                    if ui.small_button("Revoke").clicked() {
+                        revoke = Some(c.id.clone());
+                    }
+                });
+            }
+            if let Some(id) = revoke {
+                if let Ok(mut p) = self.pairings.lock() {
+                    p.revoke(&id);
+                }
+                self.save_pairings();
+            }
+            ui.add_space(4.0);
+            if ui.button("Pair a browser…").clicked() {
+                if let Ok(mut p) = self.pairings.lock() {
+                    p.open(Instant::now());
+                }
+                self.pairing_open = true;
+            }
+            ui.add_space(4.0);
+            note(
+                ui,
+                "A program running as you could read the extension's saved pairing, but it still \
+                 could not get a login without your confirmation here.",
+            );
+        });
+    }
+
+    /// Shows the pairing code until it is typed into the extension, or runs out.
+    pub(crate) fn pairing_dialog(&mut self, ctx: &Context) {
+        if !self.pairing_open {
+            return;
+        }
+        let shown = self
+            .pairings
+            .lock()
+            .ok()
+            .and_then(|p| p.code(Instant::now()).map(|(c, left)| (c.to_owned(), left)));
+        let Some((code, left)) = shown else {
+            // Used, or run out.
+            self.pairing_open = false;
+            return;
+        };
+        let clients = self.pairings.lock().map_or(0, |p| p.clients().len());
+        let d = Dialog::new(
+            "pairing",
+            dialog::Kind::Plain,
+            "Pair a browser",
+            &["Cancel"],
+        );
+        let answered = d.show(ctx, |ui| {
+            paragraph(
+                ui,
+                "In the Mimi extension in your browser, choose Pair and type this code:",
+            );
+            ui.add_space(8.0);
+            ui.label(RichText::new(&code).size(34.0).strong().monospace());
+            ui.add_space(8.0);
+            paragraph(
+                ui,
+                &format!("It works once, for {} more seconds.", left.as_secs()),
+            );
+        });
+        let _ = clients;
+        if answered.is_some() {
+            if let Ok(mut p) = self.pairings.lock() {
+                p.close();
+            }
+            self.pairing_open = false;
+        }
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
     /// Sends the chosen login to the browser.
     fn give_autofill_login(&mut self) {
         let Some(prompt) = self.autofill_prompt.take() else {
@@ -280,6 +592,7 @@ mod tests {
     use super::*;
     use crate::app::testing::{locked_app, unlocked_app};
     use interprocess::local_socket::Stream;
+    use interprocess::local_socket::traits::Stream as _;
     use mimi_core::autofill::ask_verified;
 
     fn unique() -> String {
@@ -296,13 +609,17 @@ mod tests {
         (dir, key)
     }
 
+    fn pairings() -> Arc<Mutex<Pairings>> {
+        Arc::new(Mutex::new(Pairings::default()))
+    }
+
     const PING: &[u8] = br#"{"v":1,"id":"1","type":"ping"}"#;
 
     #[test]
     fn the_real_server_is_trusted_and_answers() {
         let (dir, key) = scratch_key();
         let name = unique();
-        let _link = start_named(&name, Key::load(&dir).unwrap(), || {}).unwrap();
+        let _link = start_named(&name, Key::load(&dir).unwrap(), pairings(), || {}).unwrap();
         let got = ask_verified(connect(&name), &key, PING).unwrap();
         assert!(
             String::from_utf8(got.to_vec())
@@ -318,10 +635,10 @@ mod tests {
         let (dir_real, real) = scratch_key();
         let (dir_fake, fake) = scratch_key();
         let name = unique();
-        let _link = start_named(&name, fake, || {}).unwrap();
+        let _link = start_named(&name, fake, pairings(), || {}).unwrap();
         assert!(ask_verified(connect(&name), &real, PING).is_none());
         // And Mimi, starting second, finds the name taken instead of sharing it.
-        assert!(start_named(&name, Key::load(&dir_real).unwrap(), || {}).is_err());
+        assert!(start_named(&name, Key::load(&dir_real).unwrap(), pairings(), || {}).is_err());
         let _ = (
             std::fs::remove_dir_all(dir_real),
             std::fs::remove_dir_all(dir_fake),
@@ -331,13 +648,16 @@ mod tests {
     /// Sends a `find` as the pipe's thread would, and returns where the answer will come.
     fn find(app: &mut MimiApp, origin: &str) -> Receiver<Found> {
         let (to_window, from_pipe) = mpsc::channel();
-        app.autofill = Some(Link(from_pipe));
+        app.autofill = Some(Link {
+            from_pipe,
+            stop: Arc::new(AtomicBool::new(false)),
+        });
         let (reply, answered) = mpsc::channel();
         to_window
-            .send(Ask {
+            .send(Msg::Ask(Ask {
                 origin: origin.to_owned(),
                 reply,
-            })
+            }))
             .unwrap();
         answered
     }
@@ -424,6 +744,117 @@ mod tests {
         app.poll_autofill(&ctx);
         assert!(matches!(answered.try_recv(), Ok(Found::Declined)));
         assert!(app.autofill_prompt.is_none());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn closing_the_link_closes_the_pipe() {
+        let (dir, key) = scratch_key();
+        let name = unique();
+        let link = start_named(&name, Key::load(&dir).unwrap(), pairings(), || {}).unwrap();
+        assert!(ask_verified(connect(&name), &key, PING).is_some());
+        drop(link);
+        // The listener goes within a moment of the order.
+        let mut closed = false;
+        for _ in 0..100 {
+            if Stream::connect(name.as_str().to_ns_name::<GenericNamespaced>().unwrap()).is_err() {
+                closed = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(closed, "the pipe is gone");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn pairing_over_the_pipe_then_asking_with_the_secret() {
+        let (dir, key) = scratch_key();
+        let name = unique();
+        let shared = pairings();
+        let link = start_named(&name, Key::load(&dir).unwrap(), shared.clone(), || {}).unwrap();
+        let say = |request: String| {
+            let got = ask_verified(connect(&name), &key, request.as_bytes()).unwrap();
+            String::from_utf8(got.to_vec()).unwrap()
+        };
+        let find = |secret: &str| {
+            format!(
+                r#"{{"v":1,"id":"f","type":"find","origin":"https://bank.example","secret":"{secret}"}}"#
+            )
+        };
+        // Nobody is paired, and no pairing is open.
+        assert!(say(find("x")).contains("not_paired"));
+        let pair = |code: &str| {
+            format!(r#"{{"v":1,"id":"p","type":"pair","code":"{code}","name":"Chrome"}}"#)
+        };
+        assert!(say(pair("123456")).contains("pairing_closed"));
+
+        let code = shared.lock().unwrap().open(Instant::now());
+        let wrong = if code == "000000" { "000001" } else { "000000" };
+        assert!(say(pair(wrong)).contains("wrong_code"));
+        let reply = say(pair(&code));
+        let secret = reply
+            .split("\"secret\":\"")
+            .nth(1)
+            .and_then(|r| r.split('"').next())
+            .expect("a secret")
+            .to_owned();
+        assert_eq!(secret.len(), 64);
+        assert!(matches!(
+            link.from_pipe.recv_timeout(Duration::from_secs(2)),
+            Ok(Msg::Paired)
+        ));
+        assert_eq!(shared.lock().unwrap().clients().len(), 1);
+
+        // Now the browser may ask: the window is told, and the user's answer comes back.
+        let asker = std::thread::spawn({
+            let request = find(&secret);
+            let name = name.clone();
+            let key = Key::load(&dir).unwrap();
+            move || {
+                let got = ask_verified(connect(&name), &key, request.as_bytes()).unwrap();
+                String::from_utf8(got.to_vec()).unwrap()
+            }
+        });
+        match link.from_pipe.recv_timeout(Duration::from_secs(2)) {
+            Ok(Msg::Ask(ask)) => {
+                assert_eq!(ask.origin, "https://bank.example");
+                ask.reply.send(Found::Declined).unwrap();
+            }
+            _ => panic!("the window was asked"),
+        }
+        assert!(asker.join().unwrap().contains("declined"));
+
+        // Revoked, it is turned away.
+        let id = shared.lock().unwrap().clients()[0].id.clone();
+        shared.lock().unwrap().revoke(&id);
+        assert!(say(find(&secret)).contains("not_paired"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_pairing_is_saved_in_the_settings() {
+        let ctx = Context::default();
+        let mut app = unlocked_app("af-save", &ctx);
+        assert!(app.config.autofill_clients().is_empty());
+        let (to_window, from_pipe) = mpsc::channel();
+        app.autofill = Some(Link {
+            from_pipe,
+            stop: Arc::new(AtomicBool::new(false)),
+        });
+        let code = app.pairings.lock().unwrap().open(Instant::now());
+        app.pairings
+            .lock()
+            .unwrap()
+            .complete(&code, "Chrome", Instant::now(), 5)
+            .unwrap();
+        to_window.send(Msg::Paired).unwrap();
+        app.poll_autofill(&ctx);
+        let saved = app.config.autofill_clients();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Chrome");
+        let on_disk = std::fs::read_to_string(app.folder.config_path()).unwrap();
+        assert!(on_disk.contains("autofillClients") && on_disk.contains("addedAt"));
         let _ = std::fs::remove_dir_all(app.folder.path());
     }
 }

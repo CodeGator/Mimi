@@ -90,24 +90,30 @@ seconds, and ends after a few wrong pairing codes, as the lockout does.
 - For development the extension is loaded unpacked, with a `key` in its manifest so its ID is fixed.
 - Chrome Web Store publication, Edge and Firefox are later.
 
-## Prototype plan
+## Status
 
-Step 3a and 3b are built: `find` looks up logins by exact host in the unlocked vault and nothing is sent
-until the user presses Fill in a Mimi dialog (Enter does not press it, so a stray key cannot; the dialog
-lists the matching logins to choose from; it answers `declined` after 30 seconds, on No and on lock). Still
-to do: pairing and Options (3c). To try it, `tools\autofill-try.cmd` makes a scratch vault (master password
-`demo master password`) with two logins for the test page.
+Built and working end to end (Chrome, unpacked extension):
 
-Step 1 is built: `mimi-core::autofill` (framing and the `ping` message), `crates/mimi-host`, the pipe in
-`mimi-app/src/autofill.rs` (only with `mimi --autofill-prototype`), `extension/` (a popup that pings Mimi)
-and `tools/autofill-dev.ps1` (registers the helper for Chrome, or removes it). To try it: run `tools\autofill-try.cmd` (does all of the following except the Chrome part; `tools\autofill-undo.cmd` undoes it). By hand: build, run
-`pwsh tools/autofill-dev.ps1`, start `mimi --autofill-prototype`, load `extension/` unpacked in
-`chrome://extensions`, and click its icon. Undo with `-Remove`.
+1. `mimi-host` relay and Mimi's pipe; the helper checks that the server holds Mimi's key.
+2. The extension finds a login form and fills it (popup button, `activeTab`, no content script).
+3. Exact-host matching in the unlocked vault; a Mimi dialog the user answers (Enter does not press Fill);
+   pairing with a six-digit code (two minutes, five wrong tries); Options > Browser autofill turns it on or
+   off (off by default), lists paired browsers and revokes them. Turning it on opens the pipe and writes
+   Chrome's registration (a manifest in Mimi's folder and one `HKCU` value); off removes both. The helper
+   `mimi-host.exe` ships beside `mimi.exe` in the installer and the portable zip.
 
-1. `mimi-host` relay and Mimi's pipe with a fake answer: prove Chrome to Mimi works on this machine.
-2. Extension: find a login form, ask, fill username and password (dispatching input events so sites notice).
-3. Matching, confirmation window, pairing, Options.
-4. Guide text and tests: matching rules (many lookalikes), protocol, pairing and lockout, pipe access.
+Still to do: guide and security-note review, Edge and Firefox, the Chrome Web Store (then the extension's ID
+in `EXTENSION_IDS` changes), uninstall cleanup of the `HKCU` value (it is left if Mimi is removed while
+autofill is on), and the open questions below.
+
+## Trying it
+
+`tools\autofill-try.cmd` builds, makes a scratch vault (master password `demo master password`, with two
+logins for the test page), turns autofill on in its settings, registers the helper through a wrapper that
+keeps the key in `target\autofill-dev` (so nothing is written to the real `%APPDATA%\Mimi`, and Options does
+not touch Chrome's registration in such a run), and starts Mimi. `tools\autofill-testpage.cmd` serves
+`http://localhost:8765/login.html`. Load `extension/` unpacked in `chrome://extensions`, click its icon, pair
+(Options > Browser autofill > Pair a browser), then fill. `tools\autofill-undo.cmd` undoes the registration.
 
 ## Open
 
@@ -115,5 +121,6 @@ and `tools/autofill-dev.ps1` (registers the helper for Chrome, or removes it). T
   `SecurityDescriptor::deserialize` takes an SDDL text, so no `unsafe` is needed. Use `D:P(A;;GA;;;OW)`
   (owner only; the default pipe access also lets Everyone read). Still to confirm on a real run that a
   second user and a non-elevated process of another user are refused.
-- Same-site test needs the public-suffix list: a small crate, or a bundled list.
+- Matching is by exact host (no public-suffix list): `www.example.com` and `example.com` are different
+  sites, so a login saved for one does not fill the other. Revisit if that is a nuisance.
 - Fill without a click on the field (a toolbar button) versus an in-page icon.

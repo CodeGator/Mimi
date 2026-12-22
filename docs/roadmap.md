@@ -71,8 +71,9 @@ New entry fields (MimiDesktop compatibility no longer matters; current 2.x vault
 
 Larger bets:
 
-- [ ] Browser autofill through a native-messaging host and a small extension (Chrome first). Biggest
-  usability gain and biggest security surface. Design and threat model: `docs/autofill.md`.
+- [ ] Browser autofill through a native-messaging host and a small extension (Chrome first). Built for
+  Chrome with an unpacked extension (pairing, confirmation in Mimi, Options). Left: Chrome Web Store, Edge,
+  Firefox, uninstall cleanup. Design and threat model: `docs/autofill.md`.
 - [ ] Portable mode: a flag or marker file keeps the data folder beside the exe (`--data` exists).
 - [ ] Linux and macOS builds. The clipboard-history exclusion, the instance lock and the print window
   (WebView2) each need a per-platform path.

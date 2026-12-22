@@ -96,6 +96,25 @@ const GUIDE: &[Section] = &[
         ],
     },
     Section {
+        title: "Browser autofill",
+        text: &[
+            "Mimi can fill a login in Chrome. It is off until you turn on Options > Browser \
+             autofill. Then install the Mimi extension in Chrome and pair it: choose Pair a \
+             browser, and type the six-digit code Mimi shows into the extension. (The extension \
+             is not in the Chrome Web Store yet: it is loaded from the extension folder, with \
+             Developer mode on in chrome://extensions.)",
+            "To fill a page, open it, click the Mimi button in Chrome and choose Fill. Mimi \
+             comes forward and asks which login to give. Nothing is sent to the browser until \
+             you press Fill in Mimi, and Enter does not press it. If you do nothing for 30 \
+             seconds, or the vault is locked, nothing is filled.",
+            "A login is offered only for the exact site it was saved for: the same address, not \
+             a subdomain or a lookalike. Save the address you actually sign in at. Pages that are \
+             not https are refused (except on localhost).",
+            "Revoke removes a paired browser. A program running as you could read what the \
+             extension keeps, but it still could not get a login without your answer in Mimi.",
+        ],
+    },
+    Section {
         title: "Import and export",
         text: &[
             "## Export",

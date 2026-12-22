@@ -47,6 +47,8 @@
       <Directory Id="INSTALLFOLDER" Name="Mimi">
         <Component Id="MainExecutable" Guid="A3F60C2E-94B7-4D18-8E5B-2C7F9D01E6A5">
           <File Id="MimiExe" Source="$(var.BinDir)\mimi.exe" KeyPath="yes" />
+          <!-- The helper the browser extension starts (browser autofill, off until turned on in Options). -->
+          <File Id="MimiHostExe" Source="$(var.BinDir)\mimi-host.exe" />
           <!-- The file association's icon must be an installed file in the
                same component. -->
           <File Id="MimiIconFile" Source="$(var.AssetsDir)\mimi.ico" />

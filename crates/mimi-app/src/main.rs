@@ -50,11 +50,6 @@ fn main() -> eframe::Result {
         }
         args.extend(taken);
     }
-    // Step 1 of browser autofill (docs/autofill.md): off unless asked for.
-    let autofill = args
-        .iter()
-        .position(|a| a == "--autofill-prototype")
-        .map(|at| args.remove(at));
     std::thread::spawn(updates::install::tidy);
     let (shot, args) = screenshot::Shot::take(&args);
     let Some(folder) = (match &shot {
@@ -77,7 +72,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    let autofill = autofill.is_some() && only_copy.is_some();
+    let autofill = shot.is_none() && only_copy.is_some();
     let size = shot.as_ref().map_or([900.0, 800.0], screenshot::Shot::size);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -103,13 +98,7 @@ fn main() -> eframe::Result {
                     let mut app = app::MimiApp::new(&cc.egui_ctx, folder);
                     app.splash = splash::Splash::new();
                     if autofill {
-                        let ctx = cc.egui_ctx.clone();
-                        match autofill::start(move || {
-                            ctx.request_repaint_of(egui::ViewportId::ROOT);
-                        }) {
-                            Ok(link) => app.autofill = Some(link),
-                            Err(e) => eprintln!("The autofill pipe could not be opened: {e}"),
-                        }
+                        app.start_autofill(&cc.egui_ctx);
                     }
                     let ctx = cc.egui_ctx.clone();
                     app.show_requests = Some(instance::ShowRequests::watch(

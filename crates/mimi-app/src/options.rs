@@ -72,6 +72,8 @@ impl MimiApp {
                     });
                 });
                 ui.add_space(8.0);
+                self.autofill_card(ui);
+                ui.add_space(8.0);
                 card(ui, |ui| {
                     section_title(ui, "Welcome tour");
                     note(ui, "A short walk through the main parts of the window. It is shown once, when a vault is first made.");

@@ -26,6 +26,8 @@ use sha2::Sha256;
 use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
+pub use crate::pairing::PairError;
+
 /// The longest message accepted either way. Anything longer is refused, not read.
 pub const MAX_MESSAGE: usize = 64 * 1024;
 
@@ -267,6 +269,11 @@ struct Request {
     nonce: Option<String>,
     /// For `find`: the origin of the page, such as `https://example.com`.
     origin: Option<String>,
+    /// For `find`: the secret the browser was given when it paired.
+    secret: Option<String>,
+    /// For `pair`: the code Mimi shows, and a name for the browser.
+    code: Option<String>,
+    name: Option<String>,
 }
 
 /// A login to give the browser.
@@ -275,6 +282,20 @@ pub struct Login {
     pub username: Zeroizing<String>,
     /// The password.
     pub password: Zeroizing<String>,
+}
+
+/// What decides the requests that [`answer`] cannot: the app's side of the protocol.
+pub trait Handler {
+    /// A login for the origin (already checked with [`valid_origin`]), asking the user.
+    fn find(&self, origin: &str) -> Found;
+    /// Whether `secret` belongs to a browser that has been paired.
+    fn paired(&self, secret: &str) -> bool;
+    /// Pairs a browser that shows the code on Mimi's screen: the secret it is to keep, or why not.
+    ///
+    /// # Errors
+    ///
+    /// [`PairError`] if no pairing is open, or the code is wrong.
+    fn pair(&self, code: &str, name: &str) -> Result<Zeroizing<String>, PairError>;
 }
 
 /// What a `find` found out.
@@ -289,6 +310,8 @@ pub enum Found {
     Declined,
     /// Another request is being decided.
     Busy,
+    /// The browser is not paired (or its pairing was revoked).
+    NotPaired,
 }
 
 /// The `scheme` and host (lower case, no port) of an address or an origin. A saved login's address
@@ -373,6 +396,8 @@ struct Answer<'a> {
     username: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     password: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    secret: Option<&'a str>,
 }
 
 impl<'a> Answer<'a> {
@@ -385,17 +410,19 @@ impl<'a> Answer<'a> {
             proof: None,
             username: None,
             password: None,
+            secret: None,
         }
     }
 }
 
 /// Mimi's answer to one request, as JSON (which holds a password, so it is wiped when dropped).
-/// `find` is asked, with the origin, for the login to give; it is never asked for an origin that
-/// is not [`valid_origin`]. Never fails: a request that cannot be understood gets an `error`
+/// The handler is asked for a login (`find`) only for a paired browser and an origin that is
+/// [`valid_origin`]; and to pair a browser with the code it was shown. Never fails: a request that cannot be understood gets an `error`
 /// answer, which says nothing about why.
-pub fn answer(request: &[u8], key: &Key, find: &dyn Fn(&str) -> Found) -> Zeroizing<Vec<u8>> {
+pub fn answer(request: &[u8], key: &Key, handler: &dyn Handler) -> Zeroizing<Vec<u8>> {
     let parsed: Option<Request> = serde_json::from_slice(request).ok();
     let found: Found;
+    let paired_secret: Option<Zeroizing<String>>;
     let answer = match &parsed {
         Some(r) if r.v == 1 && r.id.len() <= 64 => match r.kind.as_str() {
             "ping" => Answer {
@@ -409,10 +436,34 @@ pub fn answer(request: &[u8], key: &Key, find: &dyn Fn(&str) -> Found) -> Zeroiz
                 },
                 _ => Answer::new("", "error"),
             },
+            "pair" => match (r.code.as_deref(), r.name.as_deref()) {
+                (Some(code), Some(name)) if code.len() <= 16 && name.len() <= 200 => {
+                    match handler.pair(code, name) {
+                        Ok(secret) => {
+                            paired_secret = Some(secret);
+                            Answer {
+                                secret: paired_secret.as_ref().map(|s| s.as_str()),
+                                ..Answer::new(&r.id, "ok")
+                            }
+                        }
+                        Err(PairError::NotOpen) => Answer::new(&r.id, "pairing_closed"),
+                        Err(PairError::Wrong) => Answer::new(&r.id, "wrong_code"),
+                    }
+                }
+                _ => Answer::new("", "error"),
+            },
             "find" => match r.origin.as_deref().filter(|o| valid_origin(o)) {
                 None => Answer::new(&r.id, "error"),
+                Some(_)
+                    if !r
+                        .secret
+                        .as_deref()
+                        .is_some_and(|s| s.len() <= 128 && handler.paired(s)) =>
+                {
+                    Answer::new(&r.id, "not_paired")
+                }
                 Some(origin) => {
-                    found = find(origin);
+                    found = handler.find(origin);
                     match &found {
                         Found::Login(login) => Answer {
                             username: Some(login.username.as_str()),
@@ -423,6 +474,7 @@ pub fn answer(request: &[u8], key: &Key, find: &dyn Fn(&str) -> Found) -> Zeroiz
                         Found::Locked => Answer::new(&r.id, "locked"),
                         Found::Declined => Answer::new(&r.id, "declined"),
                         Found::Busy => Answer::new(&r.id, "busy"),
+                        Found::NotPaired => Answer::new(&r.id, "not_paired"),
                     }
                 }
             },
@@ -444,6 +496,37 @@ mod tests {
 
     fn no_login(_: &str) -> Found {
         Found::NoMatch
+    }
+
+    /// A handler for the tests: `find` is the given function; a browser is paired if `paired`; the
+    /// pairing code is `123456`.
+    struct Fake<'a> {
+        find: &'a dyn Fn(&str) -> Found,
+        paired: bool,
+    }
+
+    impl<'a> Fake<'a> {
+        fn new(find: &'a dyn Fn(&str) -> Found, paired: bool) -> Self {
+            Self { find, paired }
+        }
+    }
+
+    impl Handler for Fake<'_> {
+        fn find(&self, origin: &str) -> Found {
+            (self.find)(origin)
+        }
+
+        fn paired(&self, secret: &str) -> bool {
+            self.paired && secret == "the-secret"
+        }
+
+        fn pair(&self, code: &str, _name: &str) -> Result<Zeroizing<String>, PairError> {
+            if code == "123456" {
+                Ok(Zeroizing::new("the-secret".into()))
+            } else {
+                Err(PairError::Wrong)
+            }
+        }
     }
 
     #[test]
@@ -481,7 +564,12 @@ mod tests {
     fn ping_is_answered_and_nothing_else() {
         let key = Key::from_bytes([7; KEY_LEN]);
         let ok = String::from_utf8(
-            answer(br#"{"v":1,"id":"7","type":"ping"}"#, &key, &no_login).to_vec(),
+            answer(
+                br#"{"v":1,"id":"7","type":"ping"}"#,
+                &key,
+                &Fake::new(&no_login, true),
+            )
+            .to_vec(),
         )
         .unwrap();
         assert!(ok.contains("\"status\":\"ok\"") && ok.contains("\"id\":\"7\""));
@@ -491,7 +579,8 @@ mod tests {
             b"not json",
             b"",
         ] {
-            let a = String::from_utf8(answer(bad, &key, &no_login).to_vec()).unwrap();
+            let a =
+                String::from_utf8(answer(bad, &key, &Fake::new(&no_login, true)).to_vec()).unwrap();
             assert!(a.contains("\"status\":\"error\""), "{a}");
         }
     }
@@ -502,9 +591,9 @@ mod tests {
         let impostor = Key::from_bytes([2; KEY_LEN]);
         let (text, nonce) = new_nonce();
         let ask = hello_request(&text);
-        let right = proof_in(&answer(&ask, &real, &no_login)).unwrap();
+        let right = proof_in(&answer(&ask, &real, &Fake::new(&no_login, true))).unwrap();
         assert!(real.accepts(&nonce, &right));
-        let wrong = proof_in(&answer(&ask, &impostor, &no_login)).unwrap();
+        let wrong = proof_in(&answer(&ask, &impostor, &Fake::new(&no_login, true))).unwrap();
         assert!(!real.accepts(&nonce, &wrong), "another key is refused");
         // A proof for one nonce does not do for another, so an old answer cannot be replayed.
         let (_, other) = new_nonce();
@@ -516,7 +605,7 @@ mod tests {
         assert!(!real.accepts(&nonce, b""));
         // A malformed nonce is an error, not a proof.
         let bad = br#"{"v":1,"id":"h","type":"hello","nonce":"abcd"}"#;
-        assert!(proof_in(&answer(bad, &real, &no_login)).is_none());
+        assert!(proof_in(&answer(bad, &real, &Fake::new(&no_login, true))).is_none());
     }
 
     #[test]
@@ -641,23 +730,27 @@ mod tests {
             })
         };
         let ok = answer(
-            br#"{"v":1,"id":"1","type":"find","origin":"https://a.example"}"#,
+            br#"{"v":1,"id":"1","type":"find","origin":"https://a.example","secret":"the-secret"}"#,
             &key,
-            &find,
+            &Fake::new(&find, true),
         );
         let ok = String::from_utf8(ok.to_vec()).unwrap();
         assert!(ok.contains("\"status\":\"ok\"") && ok.contains("\"password\":\"p\""));
         let bad = answer(
-            br#"{"v":1,"id":"2","type":"find","origin":"https://a.example/x"}"#,
+            br#"{"v":1,"id":"2","type":"find","origin":"https://a.example/x","secret":"the-secret"}"#,
             &key,
-            &find,
+            &Fake::new(&find, true),
         );
         assert!(
             String::from_utf8(bad.to_vec())
                 .unwrap()
                 .contains("\"error\"")
         );
-        let none = answer(br#"{"v":1,"id":"3","type":"find"}"#, &key, &find);
+        let none = answer(
+            br#"{"v":1,"id":"3","type":"find","secret":"the-secret"}"#,
+            &key,
+            &Fake::new(&find, true),
+        );
         assert!(
             String::from_utf8(none.to_vec())
                 .unwrap()
@@ -669,9 +762,9 @@ mod tests {
             "the finder saw the valid one only"
         );
         let nothing = answer(
-            br#"{"v":1,"id":"4","type":"find","origin":"https://b.example"}"#,
+            br#"{"v":1,"id":"4","type":"find","origin":"https://b.example","secret":"the-secret"}"#,
             &key,
-            &no_login,
+            &Fake::new(&no_login, true),
         );
         assert!(
             String::from_utf8(nothing.to_vec())
@@ -716,5 +809,50 @@ mod tests {
         for (origin, url) in no {
             assert!(!login_matches(origin, url), "{origin} vs {url}");
         }
+    }
+
+    #[test]
+    fn an_unpaired_browser_is_never_asked_about_and_pairing_needs_the_code() {
+        let key = Key::from_bytes([4; KEY_LEN]);
+        let asked = std::cell::Cell::new(0);
+        let find = |_: &str| {
+            asked.set(asked.get() + 1);
+            Found::NoMatch
+        };
+        let text = |v: Zeroizing<Vec<u8>>| String::from_utf8(v.to_vec()).unwrap();
+        for request in [
+            &br#"{"v":1,"id":"1","type":"find","origin":"https://a.example"}"#[..],
+            br#"{"v":1,"id":"1","type":"find","origin":"https://a.example","secret":"wrong"}"#,
+        ] {
+            let a = text(answer(request, &key, &Fake::new(&find, true)));
+            assert!(a.contains("not_paired"), "{a}");
+        }
+        let revoked = answer(
+            br#"{"v":1,"id":"1","type":"find","origin":"https://a.example","secret":"the-secret"}"#,
+            &key,
+            &Fake::new(&find, false),
+        );
+        assert!(text(revoked).contains("not_paired"));
+        assert_eq!(asked.get(), 0, "the vault was never consulted");
+
+        let handler = Fake::new(&find, true);
+        let wrong = text(answer(
+            br#"{"v":1,"id":"2","type":"pair","code":"000000","name":"Chrome"}"#,
+            &key,
+            &handler,
+        ));
+        assert!(wrong.contains("wrong_code") && !wrong.contains("secret"));
+        let right = text(answer(
+            br#"{"v":1,"id":"3","type":"pair","code":"123456","name":"Chrome"}"#,
+            &key,
+            &handler,
+        ));
+        assert!(right.contains("\"secret\":\"the-secret\""), "{right}");
+        let no_name = text(answer(
+            br#"{"v":1,"id":"4","type":"pair","code":"123456"}"#,
+            &key,
+            &handler,
+        ));
+        assert!(no_name.contains("\"error\""));
     }
 }

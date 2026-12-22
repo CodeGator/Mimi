@@ -20,6 +20,11 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
 - Print: the page is never written to a file or sent to a browser. `print.rs` shows it in a WebView2
   window inside Mimi (`wry`/`tao`, own thread, page from memory via a `mimi` custom protocol, private
   profile in the temp folder, deleted on close). It prints on load and closes after printing or on lock.
+- Browser autofill (Chrome, `docs/autofill.md`): off until Options > Browser autofill. `mimi-host.exe` (crate
+  `mimi-host`) relays the unpacked `extension/` to a pipe that Mimi opens (`autofill.rs`); the helper verifies
+  the server with the key in `autofill.key`; a browser pairs by a code and is kept as a hash in `config.json`
+  (`autofillClients`); every fill needs the user to press Fill in Mimi. `MIMI_AUTOFILL_KEY_DIR` marks a dev run.
+  Not yet published as an extension (its ID is the dev one in `EXTENSION_IDS`).
 - Welcome tour (`tour.rs`, ported from Dunbrec's): shown once on a vault made in this version; a vault that
   already existed counts as seen. Flag `tourSeen` in `config.json`; Options > Welcome tour turns it on/off or shows it
   now. Scene for screenshots: `--show tour` (`tour3` for the third card). Not tried by hand yet.
