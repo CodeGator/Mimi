@@ -5,27 +5,17 @@
 //! writes nothing anywhere else: standard output belongs to the browser, so errors are answered as
 //! messages, never printed.
 
-use std::io::{BufReader, Write};
-
 use interprocess::local_socket::{GenericNamespaced, Stream, ToNsName, prelude::*};
-use mimi_core::autofill::{read_frame, read_line, write_frame};
+use mimi_core::autofill::{Key, ask_verified, key_dir, pipe_name, read_frame, write_frame};
 
 /// What the browser gets when Mimi cannot be reached (not running, or autofill is off).
 const UNAVAILABLE: &[u8] = br#"{"v":1,"id":"","status":"unavailable"}"#;
 
-/// Asks Mimi one question, over a connection of its own.
+/// Asks Mimi one question, over a connection of its own, once Mimi has proved who it is.
 fn ask(request: &[u8]) -> Option<Vec<u8>> {
-    let name = mimi_core::autofill::pipe_name()
-        .to_ns_name::<GenericNamespaced>()
-        .ok()?;
-    let stream = Stream::connect(name).ok()?;
-    let mut reader = BufReader::new(stream);
-    let mut line = request.to_vec();
-    line.retain(|&b| b != b'\n' && b != b'\r');
-    line.push(b'\n');
-    reader.get_mut().write_all(&line).ok()?;
-    reader.get_mut().flush().ok()?;
-    read_line(&mut reader).ok().flatten()
+    let key = Key::load(&key_dir()?)?;
+    let name = pipe_name().to_ns_name::<GenericNamespaced>().ok()?;
+    ask_verified(Stream::connect(name).ok()?, &key, request)
 }
 
 fn main() {

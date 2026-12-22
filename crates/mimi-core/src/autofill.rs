@@ -5,14 +5,37 @@
 //! over a named pipe as one line of JSON, and gives Mimi's one-line answer back to the browser. This
 //! module holds the framing and the messages, so that both ends agree and both can be tested.
 //!
-//! Step 1 of the design (`docs/autofill.md`): the only message is `ping`, and nothing secret is sent.
+//! Step 1 of the design (`docs/autofill.md`): the messages are `ping` and `hello`, and nothing
+//! secret is sent.
+//!
+//! Pipe names are shared by the whole computer, and anyone can list them, so another program could
+//! make Mimi's pipe first and answer the helper itself. Mimi therefore keeps a random key in a file
+//! only this user can read, and the helper starts each connection with `hello`: it sends a fresh
+//! nonce and the server must answer with the HMAC of it under that key. A server that cannot is
+//! not Mimi, and the helper tells it nothing. (A program running as this same user can read the key;
+//! that is outside what this protects against.)
 
 use std::io::{self, BufRead, Read, Write};
+use std::path::{Path, PathBuf};
 
+use hmac::{Hmac, KeyInit, Mac};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
 /// The longest message accepted either way. Anything longer is refused, not read.
 pub const MAX_MESSAGE: usize = 64 * 1024;
+
+/// The file holding the key, in [`key_dir`].
+pub const KEY_FILE: &str = "autofill.key";
+/// A variable that overrides [`key_dir`] (for tests, and a scratch run).
+pub const KEY_DIR_VAR: &str = "MIMI_AUTOFILL_KEY_DIR";
+/// What the server's proof covers, so that the key is not used for anything else.
+const PROOF_LABEL: &[u8] = b"mimi-autofill server proof v1";
+/// Bytes in the key and in a nonce.
+const KEY_LEN: usize = 32;
 
 /// The name of Mimi's pipe for this user. Pipe names are shared by the whole computer, so the user
 /// is part of it.
@@ -25,6 +48,109 @@ pub fn pipe_name() -> String {
         .take(40)
         .collect();
     format!("mimi-autofill-{user}")
+}
+
+/// The folder for the key: the one named by [`KEY_DIR_VAR`], or Mimi's own folder
+/// (`%APPDATA%\Mimi`), which both Mimi and the helper find the same way whatever `--data` says.
+pub fn key_dir() -> Option<PathBuf> {
+    match std::env::var_os(KEY_DIR_VAR) {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => crate::config::AppFolder::standard().map(|f| f.path().to_path_buf()),
+    }
+}
+
+/// The secret that shows a server is Mimi.
+pub struct Key(Zeroizing<[u8; KEY_LEN]>);
+
+impl Key {
+    /// The key in `dir`, or `None` if there is none (or it is not a key).
+    pub fn load(dir: &Path) -> Option<Key> {
+        let bytes = Zeroizing::new(std::fs::read(dir.join(KEY_FILE)).ok()?);
+        let key: [u8; KEY_LEN] = bytes.as_slice().try_into().ok()?;
+        Some(Key(Zeroizing::new(key)))
+    }
+
+    /// The key in `dir`, made (and written) if there is none.
+    ///
+    /// # Errors
+    ///
+    /// If the folder or file cannot be written.
+    pub fn load_or_create(dir: &Path) -> io::Result<Key> {
+        if let Some(key) = Key::load(dir) {
+            return Ok(key);
+        }
+        std::fs::create_dir_all(dir)?;
+        let mut key = Zeroizing::new([0u8; KEY_LEN]);
+        rand::rng().fill_bytes(key.as_mut_slice());
+        crate::atomic::write(&dir.join(KEY_FILE), key.as_slice())?;
+        Ok(Key(key))
+    }
+
+    /// A key from bytes, for tests.
+    #[cfg(test)]
+    fn from_bytes(bytes: [u8; KEY_LEN]) -> Key {
+        Key(Zeroizing::new(bytes))
+    }
+
+    /// The proof that the holder of this key saw `nonce`.
+    fn proof(&self, nonce: &[u8]) -> Vec<u8> {
+        // HMAC accepts a key of any length, so this cannot fail.
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(self.0.as_slice())
+            .expect("HMAC takes any key length");
+        mac.update(PROOF_LABEL);
+        mac.update(nonce);
+        mac.finalize().into_bytes().to_vec()
+    }
+
+    /// Whether `proof` is the right one for `nonce`, in a time that does not depend on where it
+    /// differs.
+    pub fn accepts(&self, nonce: &[u8], proof: &[u8]) -> bool {
+        bool::from(self.proof(nonce).ct_eq(proof))
+    }
+}
+
+/// A fresh nonce: its text, to send in `hello`, and its bytes, to check the proof against.
+pub fn new_nonce() -> (String, [u8; KEY_LEN]) {
+    let mut nonce = [0u8; KEY_LEN];
+    rand::rng().fill_bytes(&mut nonce);
+    (hex(&nonce), nonce)
+}
+
+/// The `hello` request for a nonce's text.
+pub fn hello_request(nonce_text: &str) -> Vec<u8> {
+    format!(r#"{{"v":1,"id":"hello","type":"hello","nonce":"{nonce_text}"}}"#).into_bytes()
+}
+
+/// The proof in a server's answer to `hello`, if that is what the answer is.
+pub fn proof_in(answer: &[u8]) -> Option<Vec<u8>> {
+    #[derive(Deserialize)]
+    struct Reply {
+        status: String,
+        proof: Option<String>,
+    }
+    let reply: Reply = serde_json::from_slice(answer).ok()?;
+    if reply.status != "ok" {
+        return None;
+    }
+    unhex(&reply.proof?)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Reads one native-messaging frame, or `None` at the end of the input.
@@ -94,6 +220,35 @@ pub fn read_line(r: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
     Ok(Some(line))
 }
 
+/// Asks a server one question over `stream`, but only after it has shown that it holds `key`.
+///
+/// This is the helper's side. The request is not sent to a server that cannot prove it is Mimi, so
+/// a program that made the pipe first learns nothing. `None` if the proof fails or anything else
+/// goes wrong.
+pub fn ask_verified<S: Read + Write>(stream: S, key: &Key, request: &[u8]) -> Option<Vec<u8>> {
+    let mut stream = io::BufReader::new(stream);
+    let (text, nonce) = new_nonce();
+    send_line(stream.get_mut(), &hello_request(&text))?;
+    let proof = proof_in(&read_line(&mut stream).ok()??)?;
+    if !key.accepts(&nonce, &proof) {
+        return None;
+    }
+    send_line(stream.get_mut(), request)?;
+    read_line(&mut stream).ok()?
+}
+
+/// Sends one line, taking out any line breaks the message holds.
+fn send_line(w: &mut impl Write, message: &[u8]) -> Option<()> {
+    let mut line: Vec<u8> = message
+        .iter()
+        .copied()
+        .filter(|&b| b != b'\n' && b != b'\r')
+        .collect();
+    line.push(b'\n');
+    w.write_all(&line).ok()?;
+    w.flush().ok()
+}
+
 /// What the extension asks.
 #[derive(Debug, Deserialize)]
 struct Request {
@@ -103,6 +258,8 @@ struct Request {
     id: String,
     #[serde(rename = "type")]
     kind: String,
+    /// For `hello`: the helper's nonce, in hex.
+    nonce: Option<String>,
 }
 
 /// What Mimi answers.
@@ -113,25 +270,42 @@ struct Answer<'a> {
     status: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     mimi: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<String>,
+}
+
+impl<'a> Answer<'a> {
+    fn new(id: &'a str, status: &'a str) -> Self {
+        Answer {
+            v: 1,
+            id,
+            status,
+            mimi: None,
+            proof: None,
+        }
+    }
 }
 
 /// Mimi's answer to one request, as JSON. Never fails: a request that cannot be understood gets an
 /// `error` answer, which says nothing about why.
-pub fn answer(request: &[u8]) -> Vec<u8> {
+pub fn answer(request: &[u8], key: &Key) -> Vec<u8> {
     let parsed: Option<Request> = serde_json::from_slice(request).ok();
     let answer = match &parsed {
-        Some(r) if r.v == 1 && r.kind == "ping" && r.id.len() <= 64 => Answer {
-            v: 1,
-            id: &r.id,
-            status: "ok",
-            mimi: Some(env!("CARGO_PKG_VERSION")),
+        Some(r) if r.v == 1 && r.id.len() <= 64 => match r.kind.as_str() {
+            "ping" => Answer {
+                mimi: Some(env!("CARGO_PKG_VERSION")),
+                ..Answer::new(&r.id, "ok")
+            },
+            "hello" => match r.nonce.as_deref().and_then(unhex) {
+                Some(nonce) if nonce.len() == KEY_LEN => Answer {
+                    proof: Some(hex(&key.proof(&nonce))),
+                    ..Answer::new(&r.id, "ok")
+                },
+                _ => Answer::new("", "error"),
+            },
+            _ => Answer::new("", "error"),
         },
-        _ => Answer {
-            v: 1,
-            id: "",
-            status: "error",
-            mimi: None,
-        },
+        _ => Answer::new("", "error"),
     };
     serde_json::to_vec(&answer).unwrap_or_default()
 }
@@ -173,8 +347,8 @@ mod tests {
 
     #[test]
     fn ping_is_answered_and_nothing_else() {
-        let ok = answer(br#"{"v":1,"id":"7","type":"ping"}"#);
-        let ok = String::from_utf8(ok).unwrap();
+        let key = Key::from_bytes([7; KEY_LEN]);
+        let ok = String::from_utf8(answer(br#"{"v":1,"id":"7","type":"ping"}"#, &key)).unwrap();
         assert!(ok.contains("\"status\":\"ok\"") && ok.contains("\"id\":\"7\""));
         for bad in [
             &br#"{"v":2,"id":"7","type":"ping"}"#[..],
@@ -182,8 +356,109 @@ mod tests {
             b"not json",
             b"",
         ] {
-            let a = String::from_utf8(answer(bad)).unwrap();
+            let a = String::from_utf8(answer(bad, &key)).unwrap();
             assert!(a.contains("\"status\":\"error\""), "{a}");
         }
+    }
+
+    #[test]
+    fn only_the_holder_of_the_key_can_answer_hello() {
+        let real = Key::from_bytes([1; KEY_LEN]);
+        let impostor = Key::from_bytes([2; KEY_LEN]);
+        let (text, nonce) = new_nonce();
+        let ask = hello_request(&text);
+        let right = proof_in(&answer(&ask, &real)).unwrap();
+        assert!(real.accepts(&nonce, &right));
+        let wrong = proof_in(&answer(&ask, &impostor)).unwrap();
+        assert!(!real.accepts(&nonce, &wrong), "another key is refused");
+        // A proof for one nonce does not do for another, so an old answer cannot be replayed.
+        let (_, other) = new_nonce();
+        assert!(!real.accepts(&other, &right));
+        // An answer that is not a proof is not one.
+        assert!(proof_in(br#"{"status":"error"}"#).is_none());
+        assert!(proof_in(br#"{"status":"ok","proof":"zz"}"#).is_none());
+        assert!(proof_in(b"junk").is_none());
+        assert!(!real.accepts(&nonce, b""));
+        // A malformed nonce is an error, not a proof.
+        let bad = br#"{"v":1,"id":"h","type":"hello","nonce":"abcd"}"#;
+        assert!(proof_in(&answer(bad, &real)).is_none());
+    }
+
+    #[test]
+    fn the_key_is_made_once_and_read_back() {
+        let dir = std::env::temp_dir().join(format!("mimi-key-{}", uuid::Uuid::new_v4()));
+        assert!(Key::load(&dir).is_none());
+        let a = Key::load_or_create(&dir).unwrap();
+        let b = Key::load_or_create(&dir).unwrap();
+        assert_eq!(a.0.as_slice(), b.0.as_slice());
+        std::fs::write(dir.join(KEY_FILE), b"short").unwrap();
+        assert!(
+            Key::load(&dir).is_none(),
+            "a file that is not a key is not one"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A server that answers from a script, one line each, and keeps what it was sent.
+    struct Script {
+        replies: io::Cursor<Vec<u8>>,
+        sent: Vec<u8>,
+    }
+
+    impl Read for Script {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.replies.read(buf)
+        }
+    }
+
+    impl Write for Script {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.sent.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_server_that_cannot_prove_itself_is_told_nothing() {
+        let key = Key::from_bytes([1; KEY_LEN]);
+        // Whatever the nonce, this server answers `ok` with a made-up proof.
+        let fake = Script {
+            replies: io::Cursor::new(
+                format!("{{\"status\":\"ok\",\"proof\":\"{}\"}}\n", "ab".repeat(32)).into_bytes(),
+            ),
+            sent: Vec::new(),
+        };
+        let mut seen = Vec::new();
+        struct Spy<'a>(Script, &'a mut Vec<u8>);
+        impl Read for Spy<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buf)
+            }
+        }
+        impl Write for Spy<'_> {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.1.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let got = ask_verified(
+            Spy(fake, &mut seen),
+            &key,
+            br#"{"v":1,"id":"1","type":"find","origin":"https://secret.example"}"#,
+        );
+        assert!(got.is_none());
+        let seen = String::from_utf8(seen).unwrap();
+        assert!(seen.contains("\"type\":\"hello\""));
+        assert!(
+            !seen.contains("secret.example"),
+            "the request was never sent"
+        );
     }
 }

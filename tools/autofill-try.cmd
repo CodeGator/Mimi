@@ -8,6 +8,7 @@ cargo build -p mimi-app -p mimi-host || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\autofill-dev.ps1 || exit /b 1
 set "SCRATCH=%TEMP%\mimi-autofill-try"
 if not exist "%SCRATCH%" mkdir "%SCRATCH%"
+set "MIMI_AUTOFILL_KEY_DIR=%CD%\target\autofill-dev\key"
 start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%" --autofill-prototype
 echo.
 echo Mimi is starting (a scratch vault, not yours).

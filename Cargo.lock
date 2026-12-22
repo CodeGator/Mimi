@@ -2801,6 +2801,7 @@ dependencies = [
  "aes-gcm",
  "base64",
  "dirs",
+ "hmac",
  "jiff",
  "pbkdf2",
  "proptest",

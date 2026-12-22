@@ -6,7 +6,7 @@
 use std::io::{BufReader, Write};
 
 use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName, prelude::*};
-use mimi_core::autofill::{answer, pipe_name, read_line};
+use mimi_core::autofill::{Key, answer, key_dir, pipe_name, read_line};
 
 /// Connections handled at once; more are dropped.
 const MAX_CONNECTIONS: usize = 4;
@@ -22,7 +22,14 @@ fn only_me() -> std::io::Result<interprocess::os::windows::security_descriptor::
 /// Starts to listen. Returns why it could not, if it could not (for instance, another Mimi of
 /// this user has the pipe).
 pub(crate) fn start() -> std::io::Result<()> {
-    let name = pipe_name().to_ns_name::<GenericNamespaced>()?;
+    let dir = key_dir().ok_or_else(|| std::io::Error::other("no folder for the key"))?;
+    start_named(&pipe_name(), Key::load_or_create(&dir)?)
+}
+
+/// Listens on the pipe `name`, proving itself with `key`.
+fn start_named(name: &str, key: Key) -> std::io::Result<()> {
+    let key = std::sync::Arc::new(key);
+    let name = name.to_ns_name::<GenericNamespaced>()?;
     let options = ListenerOptions::new().name(name);
     #[cfg(windows)]
     let options = {
@@ -41,8 +48,9 @@ pub(crate) fn start() -> std::io::Result<()> {
                 }
                 active.fetch_add(1, Relaxed);
                 let active = active.clone();
+                let key = key.clone();
                 std::thread::spawn(move || {
-                    serve(stream);
+                    serve(stream, &key);
                     active.fetch_sub(1, Relaxed);
                 });
             }
@@ -51,13 +59,65 @@ pub(crate) fn start() -> std::io::Result<()> {
 }
 
 /// Answers the requests of one connection, a line each, until it ends.
-fn serve(stream: interprocess::local_socket::Stream) {
+fn serve(stream: interprocess::local_socket::Stream, key: &Key) {
     let mut reader = BufReader::new(stream);
     while let Ok(Some(request)) = read_line(&mut reader) {
-        let mut reply = answer(&request);
+        let mut reply = answer(&request, key);
         reply.push(b'\n');
         if reader.get_mut().write_all(&reply).is_err() || reader.get_mut().flush().is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use interprocess::local_socket::Stream;
+    use mimi_core::autofill::ask_verified;
+
+    fn unique() -> String {
+        format!("mimi-autofill-test-{}", uuid::Uuid::new_v4().simple())
+    }
+
+    fn connect(name: &str) -> Stream {
+        Stream::connect(name.to_ns_name::<GenericNamespaced>().unwrap()).unwrap()
+    }
+
+    fn scratch_key() -> (std::path::PathBuf, Key) {
+        let dir = std::env::temp_dir().join(format!("mimi-afkey-{}", uuid::Uuid::new_v4()));
+        let key = Key::load_or_create(&dir).unwrap();
+        (dir, key)
+    }
+
+    #[test]
+    fn the_real_server_is_trusted_and_answers() {
+        let (dir, key) = scratch_key();
+        let name = unique();
+        start_named(&name, Key::load(&dir).unwrap()).unwrap();
+        let got = ask_verified(connect(&name), &key, br#"{"v":1,"id":"1","type":"ping"}"#).unwrap();
+        assert!(
+            String::from_utf8(got)
+                .unwrap()
+                .contains("\"status\":\"ok\"")
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_program_that_made_the_pipe_first_is_not_trusted() {
+        // The impostor holds the name with a key of its own: the helper's key is the real one.
+        let (dir_real, real) = scratch_key();
+        let (dir_fake, fake) = scratch_key();
+        let name = unique();
+        start_named(&name, fake).unwrap();
+        let got = ask_verified(connect(&name), &real, br#"{"v":1,"id":"1","type":"ping"}"#);
+        assert!(got.is_none(), "an answer from a server without the key");
+        // And Mimi, starting second, finds the name taken instead of sharing it.
+        assert!(start_named(&name, Key::load(&dir_real).unwrap()).is_err());
+        let _ = (
+            std::fs::remove_dir_all(dir_real),
+            std::fs::remove_dir_all(dir_fake),
+        );
     }
 }

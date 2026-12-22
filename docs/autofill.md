@@ -54,6 +54,16 @@ Chrome page ── content script ── extension service worker ══ native 
 - Same-user malware that can read the extension's storage could still ask, but a fill still needs the
   confirmation in Mimi. That is the residual risk; the guide must say so.
 
+## Is the server really Mimi? (done)
+
+Pipe names are machine-wide and can be listed, so another program could create Mimi's pipe first and
+answer the helper with a fake login. Defence: Mimi keeps a random 256-bit key in `autofill.key` in its own
+folder (`%APPDATA%\Mimi`, readable only by the user). The helper opens every connection with `hello` and a
+fresh nonce; the server must answer with HMAC-SHA256 of it under the key (checked in constant time). A
+server that cannot is told nothing: the request is not sent. Mimi, if the name is already taken, reports
+that and does not listen. A program running as the same user can read the key and is outside this.
+`MIMI_AUTOFILL_KEY_DIR` moves the key folder, for tests and `tools/autofill-try.cmd`.
+
 ## Protocol (draft)
 
 Request (extension to Mimi): `{ "v": 1, "id": "<random>", "type": "find", "origin": "https://example.com" }`
