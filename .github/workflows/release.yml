@@ -89,7 +89,7 @@ jobs:
           Copy-Item -LiteralPath $built -Destination $msi
 
           $zip = Join-Path $output "$name-portable.zip"
-          Compress-Archive -LiteralPath target/release/mimi.exe, target/release/mimi-host.exe, LICENSE -DestinationPath $zip -Force
+          Compress-Archive -LiteralPath target/release/mimi.exe, target/release/mimi-host.exe, extension, LICENSE -DestinationPath $zip -Force
 
           # sha256sum's format: lower-case hash, two spaces, bare name, LF.
           $sums = foreach ($file in $msi, $zip) {

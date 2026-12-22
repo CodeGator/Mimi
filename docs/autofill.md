@@ -100,7 +100,8 @@ Built and working end to end (Chrome, unpacked extension):
    pairing with a six-digit code (two minutes, five wrong tries); Options > Browser autofill turns it on or
    off (off by default), lists paired browsers and revokes them. Turning it on opens the pipe and writes
    Chrome's registration (a manifest in Mimi's folder and one `HKCU` value); off removes both. The helper
-   `mimi-host.exe` ships beside `mimi.exe` in the installer and the portable zip.
+   `mimi-host.exe` and the `extension` folder ship beside `mimi.exe` in the installer and the portable zip;
+   Options has an "Open the extension folder" button (for Chrome's Load unpacked).
 
 Still to do: guide and security-note review, Edge and Firefox, the Chrome Web Store (then the extension's ID
 in `EXTENSION_IDS` changes), and the open questions below.

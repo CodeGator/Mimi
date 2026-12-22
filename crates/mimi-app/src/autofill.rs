@@ -213,6 +213,24 @@ fn serve(stream: interprocess::local_socket::Stream, key: &Key, handler: &dyn Ha
     }
 }
 
+/// The folder of the Chrome extension: `extension` beside the program.
+fn extension_folder() -> Option<std::path::PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|d| d.join("extension")))
+        .filter(|d| d.join("manifest.json").is_file())
+}
+
+/// Shows the extension folder in Explorer, for "Load unpacked" in Chrome.
+fn open_extension_folder() -> Result<(), String> {
+    let folder = extension_folder().ok_or("The extension folder was not found next to Mimi.")?;
+    std::process::Command::new("explorer")
+        .arg(folder)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open the folder: {e}"))
+}
+
 /// Tells Chrome where the helper is, for this user: a manifest in `folder`, and the registry value
 /// that points to it. The helper is `mimi-host.exe` beside Mimi.
 #[cfg(windows)]
@@ -510,12 +528,26 @@ impl MimiApp {
                 self.save_pairings();
             }
             ui.add_space(4.0);
-            if ui.button("Pair a browser…").clicked() {
-                if let Ok(mut p) = self.pairings.lock() {
-                    p.open(Instant::now());
+            ui.horizontal(|ui| {
+                if ui.button("Pair a browser…").clicked() {
+                    if let Ok(mut p) = self.pairings.lock() {
+                        p.open(Instant::now());
+                    }
+                    self.pairing_open = true;
                 }
-                self.pairing_open = true;
-            }
+                if ui.button("Open the extension folder").clicked()
+                    && let Err(e) = open_extension_folder()
+                {
+                    self.error = e;
+                }
+            });
+            ui.add_space(4.0);
+            note(
+                ui,
+                "To add the extension to Chrome: open chrome://extensions, turn on Developer mode, \
+                 choose Load unpacked, and pick the extension folder. Do this once; after Mimi is \
+                 updated, choose Reload on the extension there.",
+            );
             ui.add_space(4.0);
             note(
                 ui,
@@ -856,5 +888,21 @@ mod tests {
         let on_disk = std::fs::read_to_string(app.folder.config_path()).unwrap();
         assert!(on_disk.contains("autofillClients") && on_disk.contains("addedAt"));
         let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn every_file_of_the_extension_is_in_the_installer() {
+        let installer = include_str!("../../../installer/mimi.wxs");
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extension");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(folder).unwrap().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            assert!(
+                installer.contains(&format!("extension\\{name}\"")),
+                "{name} is not listed in installer/mimi.wxs"
+            );
+            seen += 1;
+        }
+        assert!(seen >= 3, "the extension's files were found");
     }
 }

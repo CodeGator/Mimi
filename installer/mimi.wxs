@@ -55,6 +55,15 @@
           <RegistryValue Root="HKLM" Key="Software\CodeGator\Mimi" Name="InstallFolder"
                          Type="string" Value="[INSTALLFOLDER]" />
         </Component>
+        <!-- The Chrome extension for browser autofill. Chrome loads it from this folder
+             ("Load unpacked"); Options > Browser autofill opens it. -->
+        <Directory Id="EXTENSIONFOLDER" Name="extension">
+          <Component Id="ChromeExtension" Guid="2C60FC04-D524-4DF5-ACD1-7DFA0D8AB2E8">
+            <File Id="ExtManifest" Source="$(var.RootDir)\extension\manifest.json" KeyPath="yes" />
+            <File Id="ExtPopupHtml" Source="$(var.RootDir)\extension\popup.html" />
+            <File Id="ExtPopupJs" Source="$(var.RootDir)\extension\popup.js" />
+          </Component>
+        </Directory>
       </Directory>
     </StandardDirectory>
 
@@ -82,6 +91,7 @@
 
     <Feature Id="Main" Title="Mimi">
       <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="ChromeExtension" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
