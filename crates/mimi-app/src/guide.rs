@@ -106,10 +106,14 @@ const GUIDE: &[Section] = &[
              developer extension. After Mimi is updated, choose Reload on the extension.)",
             "Then pair it: choose Pair a browser, and type the six-digit code Mimi shows into the \
              extension's popup. Each browser is paired on its own, and Revoke removes one.",
-            "To fill a page, open it, click the Mimi button in the browser and choose Fill. Mimi \
-             comes forward and asks which login to give. Nothing is sent to the browser until \
-             you press Fill in Mimi, and Enter does not press it. If you do nothing for 30 \
-             seconds, or the vault is locked, nothing is filled.",
+            "To fill a page, click into its user name or password field: a small red Mimi \
+             button appears inside the field. Click it (or use the Mimi button in the browser's \
+             toolbar and choose Fill). Mimi comes forward and asks which login to give. Nothing is \
+             sent to the browser until you press Fill in Mimi, and Enter does not press it. If you \
+             do nothing for 30 seconds, or the vault is locked, nothing is filled. The extension \
+             can see where login fields are on https pages so it can show its button, which is why \
+             the browser says it can read all sites; it reads no values and sends nothing until \
+             you click.",
             "A login is offered only for the exact site it was saved for: the same address, not \
              a subdomain or a lookalike. Save the address you actually sign in at. Pages that are \
              not https are refused (except on localhost).",

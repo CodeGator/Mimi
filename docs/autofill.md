@@ -95,7 +95,12 @@ seconds, and ends after a few wrong pairing codes, as the lockout does.
 Built and working end to end (Chrome, unpacked extension):
 
 1. `mimi-host` relay and Mimi's pipe; the helper checks that the server holds Mimi's key.
-2. The extension finds a login form and fills it (popup button, `activeTab`, no content script).
+2. The extension finds a login form and fills it, from the toolbar popup (`activeTab`) or from a small
+   Mimi button that a content script (`content.js`, top frame of https pages and localhost only) shows inside a
+   focused password field or the user name field before it. The script only looks at the fields; a trusted click
+   on the button messages the service worker (`background.js`), which takes the origin from the tab, asks Mimi
+   and returns the answer. This covers sign-in pop-ups that do not change the address. Cost: the extension now
+   asks for access to all https sites (the browser says so on install).
 3. Exact-host matching in the unlocked vault; a Mimi dialog the user answers (Enter does not press Fill);
    pairing with a six-digit code (two minutes, five wrong tries); Options > Browser autofill turns it on or
    off (off by default), lists paired browsers and revokes them. Turning it on opens the pipe and writes
@@ -128,4 +133,4 @@ not touch Chrome's registration in such a run), and starts Mimi. `tools\autofill
   second user and a non-elevated process of another user are refused.
 - Matching is by exact host (no public-suffix list): `www.example.com` and `example.com` are different
   sites, so a login saved for one does not fill the other. Revisit if that is a nuisance.
-- Fill without a click on the field (a toolbar button) versus an in-page icon.
+- The in-page button is not tried by hand yet (sites with the login in an iframe, or in a shadow root, are not seen).

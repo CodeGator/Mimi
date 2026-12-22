@@ -62,6 +62,8 @@
             <File Id="ExtManifest" Source="$(var.RootDir)\extension\manifest.json" KeyPath="yes" />
             <File Id="ExtPopupHtml" Source="$(var.RootDir)\extension\popup.html" />
             <File Id="ExtPopupJs" Source="$(var.RootDir)\extension\popup.js" />
+            <File Id="ExtBackgroundJs" Source="$(var.RootDir)\extension\background.js" />
+            <File Id="ExtContentJs" Source="$(var.RootDir)\extension\content.js" />
           </Component>
           <Directory Id="EXTENSIONICONS" Name="icons">
             <Component Id="ChromeExtensionIcons" Guid="0B6F2C41-7A3D-4E58-9C10-D2E84A5B7F36">
