@@ -1,4 +1,4 @@
-# Design: browser autofill (Chrome first)
+# Design: browser autofill (Chrome and Edge)
 
 Status: **agreed to explore, nothing built.** Written first so the threat model comes before the code.
 Nothing here changes the vault format.
@@ -88,7 +88,7 @@ seconds, and ends after a few wrong pairing codes, as the lockout does.
   whose default value is the path of a manifest JSON beside `mimi-host.exe`. Written when the user turns
   autofill on in Options (and removed when off), not by an installer, so the MSI needs no change at first.
 - For development the extension is loaded unpacked, with a `key` in its manifest so its ID is fixed.
-- Chrome Web Store publication, Edge and Firefox are later.
+- Chrome Web Store and Edge Add-ons publication, and Firefox, are later.
 
 ## Status
 
@@ -103,7 +103,7 @@ Built and working end to end (Chrome, unpacked extension):
    `mimi-host.exe` and the `extension` folder ship beside `mimi.exe` in the installer and the portable zip;
    Options has an "Open the extension folder" button (for Chrome's Load unpacked).
 
-Still to do: guide and security-note review, Edge and Firefox, the Chrome Web Store (then the extension's ID
+Edge uses the same extension and the same helper: Mimi writes the helper's registration for both (`HKCU\Software\Google\Chrome\...` and `...\Microsoft\Edge\...`), and the extension keeps its ID in Edge because of the pinned `key`. Each browser is paired on its own. Still to do: guide and security-note review, Firefox, the Chrome Web Store and Edge Add-ons (then the extension's ID
 in `EXTENSION_IDS` changes), and the open questions below.
 
 Uninstall: the MSI removes Chrome's `HKCU` value for the person who uninstalls (`RemoveRegistryKey` in

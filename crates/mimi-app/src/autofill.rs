@@ -7,7 +7,7 @@
 //! request. Pairing is by a code that Mimi shows (Options > Browser autofill).
 //!
 //! Autofill is off until it is turned on in Options. Turning it on opens the pipe and tells Chrome
-//! where the helper is; turning it off closes the pipe and takes that away.
+//! and Edge (the same extension works in both) where the helper is; turning it off closes the pipe and takes that away.
 
 use std::io::{BufReader, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +39,7 @@ const WAIT_TIME: Duration = Duration::from_secs(40);
 /// How often the pipe's thread looks for a connection, and for the order to stop.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
-/// The name Chrome knows the helper by.
+/// The name the browsers know the helper by.
 const HOST_NAME: &str = "com.codegator.mimi";
 /// The extensions that may start the helper. (The development extension's ID follows from the `key`
 /// in `extension/manifest.json`; a published one will have its own.)
@@ -213,7 +213,7 @@ fn serve(stream: interprocess::local_socket::Stream, key: &Key, handler: &dyn Ha
     }
 }
 
-/// The folder of the Chrome extension: `extension` beside the program.
+/// The folder of the browser extension: `extension` beside the program.
 fn extension_folder() -> Option<std::path::PathBuf> {
     std::env::current_exe()
         .ok()
@@ -221,7 +221,7 @@ fn extension_folder() -> Option<std::path::PathBuf> {
         .filter(|d| d.join("manifest.json").is_file())
 }
 
-/// Shows the extension folder in Explorer, for "Load unpacked" in Chrome.
+/// Shows the extension folder in Explorer, for "Load unpacked" in Chrome or Edge.
 fn open_extension_folder() -> Result<(), String> {
     let folder = extension_folder().ok_or("The extension folder was not found next to Mimi.")?;
     std::process::Command::new("explorer")
@@ -231,7 +231,7 @@ fn open_extension_folder() -> Result<(), String> {
         .map_err(|e| format!("Could not open the folder: {e}"))
 }
 
-/// Tells Chrome where the helper is, for this user: a manifest in `folder`, and the registry value
+/// Tells Chrome and Edge where the helper is, for this user: a manifest in `folder`, and the registry value
 /// that points to it. The helper is `mimi-host.exe` beside Mimi.
 #[cfg(windows)]
 pub(crate) fn register(folder: &std::path::Path) -> Result<(), String> {
@@ -264,10 +264,14 @@ pub(crate) fn register(folder: &std::path::Path) -> Result<(), String> {
             .as_bytes(),
     )
     .map_err(|e| e.to_string())?;
-    windows_registry::CURRENT_USER
-        .create(host_key())
-        .and_then(|key| key.set_string("", path.to_string_lossy()))
-        .map_err(|e| e.to_string())
+    // Both browsers read the same manifest. A browser that is not installed ignores its value.
+    for key in host_keys() {
+        windows_registry::CURRENT_USER
+            .create(key)
+            .and_then(|key| key.set_string("", path.to_string_lossy()))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Takes that away again.
@@ -276,19 +280,25 @@ pub(crate) fn unregister() {
     if dev_run() {
         return;
     }
-    let _ = windows_registry::CURRENT_USER.remove_tree(host_key());
+    for key in host_keys() {
+        let _ = windows_registry::CURRENT_USER.remove_tree(key);
+    }
 }
 
-/// A run with its own key folder (`tools/autofill-try.cmd`, tests) leaves Chrome's registration to the
+/// A run with its own key folder (`tools/autofill-try.cmd`, tests) leaves the browsers' registration to the
 /// script that made it: Mimi would point it at a key folder the helper does not look in.
 #[cfg(windows)]
 fn dev_run() -> bool {
     std::env::var_os(mimi_core::autofill::KEY_DIR_VAR).is_some_and(|v| !v.is_empty())
 }
 
+/// Where Chrome and Edge look for a native messaging host called [`HOST_NAME`].
 #[cfg(windows)]
-fn host_key() -> String {
-    format!(r"Software\Google\Chrome\NativeMessagingHosts\{HOST_NAME}")
+fn host_keys() -> [String; 2] {
+    [
+        format!(r"Software\Google\Chrome\NativeMessagingHosts\{HOST_NAME}"),
+        format!(r"Software\Microsoft\Edge\NativeMessagingHosts\{HOST_NAME}"),
+    ]
 }
 
 #[cfg(not(windows))]
@@ -492,7 +502,7 @@ impl MimiApp {
             section_title(ui, "Browser autofill");
             note(
                 ui,
-                "Fill logins in Chrome through the Mimi extension. Each time, Mimi asks you to \
+                "Fill logins in Chrome or Edge through the Mimi extension. Each time, Mimi asks you to \
                  confirm in this window before anything is sent to the browser. Only browsers \
                  you pair can ask.",
             );
@@ -544,9 +554,9 @@ impl MimiApp {
             ui.add_space(4.0);
             note(
                 ui,
-                "To add the extension to Chrome: open chrome://extensions, turn on Developer mode, \
-                 choose Load unpacked, and pick the extension folder. Do this once; after Mimi is \
-                 updated, choose Reload on the extension there.",
+                "To add the extension: open chrome://extensions in Chrome, or edge://extensions in \
+                 Edge, turn on Developer mode, choose Load unpacked, and pick the extension folder. \
+                 Do this once in each browser; after Mimi is updated, choose Reload on the extension.",
             );
             ui.add_space(4.0);
             note(
@@ -915,6 +925,19 @@ mod tests {
         assert!(
             found.len() >= 7,
             "the extension's files were found: {found:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_helper_is_registered_for_both_browsers() {
+        let keys = host_keys();
+        assert!(
+            keys[0].contains(r"Google\Chrome\NativeMessagingHosts") && keys[0].ends_with(HOST_NAME)
+        );
+        assert!(
+            keys[1].contains(r"Microsoft\Edge\NativeMessagingHosts")
+                && keys[1].ends_with(HOST_NAME)
         );
     }
 }

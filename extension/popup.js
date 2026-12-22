@@ -50,6 +50,9 @@ function ask(message) {
   );
 }
 
+// What this browser calls itself, to name it in Mimi's list of paired browsers.
+const browserName = () => (navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome");
+
 const getSecret = async () => (await chrome.storage.local.get("secret")).secret || null;
 
 async function start() {
@@ -61,7 +64,7 @@ async function start() {
 document.getElementById("pair").addEventListener("click", async () => {
   const code = document.getElementById("code").value.trim();
   if (!/^[0-9]{6}$/.test(code)) return say("The code is six digits.");
-  const answer = await ask({ v: 1, id: String(Date.now()), type: "pair", code, name: "Chrome" });
+  const answer = await ask({ v: 1, id: String(Date.now()), type: "pair", code, name: browserName() });
   if (!answer) return say("Mimi's helper is not available.");
   if (answer.status === "unavailable") return say("Mimi is not running with autofill on.");
   if (answer.status === "pairing_closed") return say("Mimi is not waiting for a code. Choose Pair a browser in Mimi, then try again.");

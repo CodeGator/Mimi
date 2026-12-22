@@ -98,15 +98,15 @@ const GUIDE: &[Section] = &[
     Section {
         title: "Browser autofill",
         text: &[
-            "Mimi can fill a login in Chrome. It is off until you turn on Options > Browser \
-             autofill. Then add the Mimi extension to Chrome: choose Open the extension folder, \
-             open chrome://extensions in Chrome, turn on Developer mode, choose Load unpacked and \
-             pick that folder. (The extension is not in the Chrome Web Store yet. Chrome will \
-             remind you at start-up that it is a developer extension. After Mimi is updated, \
-             choose Reload on the extension in chrome://extensions.)",
+            "Mimi can fill a login in Chrome or Edge. It is off until you turn on Options > \
+             Browser autofill. Then add the Mimi extension to the browser: choose Open the \
+             extension folder, open chrome://extensions (Chrome) or edge://extensions (Edge), \
+             turn on Developer mode, choose Load unpacked and pick that folder. (The extension is \
+             not in a browser's store yet, so the browser will remind you at start-up that it is a \
+             developer extension. After Mimi is updated, choose Reload on the extension.)",
             "Then pair it: choose Pair a browser, and type the six-digit code Mimi shows into the \
-             extension's popup.",
-            "To fill a page, open it, click the Mimi button in Chrome and choose Fill. Mimi \
+             extension's popup. Each browser is paired on its own, and Revoke removes one.",
+            "To fill a page, open it, click the Mimi button in the browser and choose Fill. Mimi \
              comes forward and asks which login to give. Nothing is sent to the browser until \
              you press Fill in Mimi, and Enter does not press it. If you do nothing for 30 \
              seconds, or the vault is locked, nothing is filled.",

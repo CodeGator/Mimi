@@ -13,6 +13,6 @@ if not exist "%SCRATCH%\config.json" echo {"autofillOn":true}> "%SCRATCH%\config
 start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%"
 echo.
 echo Mimi is starting over a scratch vault, not yours. Unlock it with: demo master password
-echo In Chrome: chrome://extensions, turn on Developer mode, Load unpacked, choose:
+echo In Chrome (chrome://extensions) or Edge (edge://extensions): turn on Developer mode, Load unpacked, choose:
 echo   %CD%\extension
 echo then click the Mimi icon. It should say "Connected to Mimi".

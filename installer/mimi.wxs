@@ -55,7 +55,7 @@
           <RegistryValue Root="HKLM" Key="Software\CodeGator\Mimi" Name="InstallFolder"
                          Type="string" Value="[INSTALLFOLDER]" />
         </Component>
-        <!-- The Chrome extension for browser autofill. Chrome loads it from this folder
+        <!-- The browser extension for autofill (Chrome and Edge). The browser loads it from this folder
              ("Load unpacked"); Options > Browser autofill opens it. -->
         <Directory Id="EXTENSIONFOLDER" Name="extension">
           <Component Id="ChromeExtension" Guid="2C60FC04-D524-4DF5-ACD1-7DFA0D8AB2E8">
@@ -88,12 +88,14 @@
                   Icon="mimi.ico" />
         <RegistryValue Root="HKCU" Key="Software\Mimi" Name="StartMenuShortcut"
                        Type="integer" Value="1" KeyPath="yes" />
-        <!-- Browser autofill (Options > Browser autofill) tells Chrome where the helper is, with a
+        <!-- Browser autofill (Options > Browser autofill) tells Chrome and Edge where the helper is, with a
              value under the user's registry. Removing Mimi takes it away for the person who
-             removes it, so that Chrome is not left pointing at a program that is gone. (An update
+             removes it, so that the browsers are not left pointing at a program that is gone. (An update
              also removes it; Mimi writes it again when it next starts with autofill on.) -->
         <RemoveRegistryKey Action="removeOnUninstall" Root="HKCU"
                            Key="Software\Google\Chrome\NativeMessagingHosts\com.codegator.mimi" />
+        <RemoveRegistryKey Action="removeOnUninstall" Root="HKCU"
+                           Key="Software\Microsoft\Edge\NativeMessagingHosts\com.codegator.mimi" />
       </Component>
     </StandardDirectory>
 
