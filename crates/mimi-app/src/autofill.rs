@@ -892,17 +892,29 @@ mod tests {
 
     #[test]
     fn every_file_of_the_extension_is_in_the_installer() {
+        fn files(dir: &std::path::Path, prefix: &str, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap().flatten() {
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.path().is_dir() {
+                    files(&entry.path(), &format!("{name}\\"), out);
+                } else {
+                    out.push(name);
+                }
+            }
+        }
         let installer = include_str!("../../../installer/mimi.wxs");
         let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../extension");
-        let mut seen = 0;
-        for entry in std::fs::read_dir(folder).unwrap().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
+        let mut found = Vec::new();
+        files(&folder, "", &mut found);
+        for name in &found {
             assert!(
                 installer.contains(&format!("extension\\{name}\"")),
                 "{name} is not listed in installer/mimi.wxs"
             );
-            seen += 1;
         }
-        assert!(seen >= 3, "the extension's files were found");
+        assert!(
+            found.len() >= 7,
+            "the extension's files were found: {found:?}"
+        );
     }
 }

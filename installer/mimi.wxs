@@ -63,6 +63,14 @@
             <File Id="ExtPopupHtml" Source="$(var.RootDir)\extension\popup.html" />
             <File Id="ExtPopupJs" Source="$(var.RootDir)\extension\popup.js" />
           </Component>
+          <Directory Id="EXTENSIONICONS" Name="icons">
+            <Component Id="ChromeExtensionIcons" Guid="0B6F2C41-7A3D-4E58-9C10-D2E84A5B7F36">
+              <File Id="ExtIcon16" Source="$(var.RootDir)\extension\icons\icon-16.png" KeyPath="yes" />
+              <File Id="ExtIcon32" Source="$(var.RootDir)\extension\icons\icon-32.png" />
+              <File Id="ExtIcon48" Source="$(var.RootDir)\extension\icons\icon-48.png" />
+              <File Id="ExtIcon128" Source="$(var.RootDir)\extension\icons\icon-128.png" />
+            </Component>
+          </Directory>
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -92,6 +100,7 @@
     <Feature Id="Main" Title="Mimi">
       <ComponentRef Id="MainExecutable" />
       <ComponentRef Id="ChromeExtension" />
+      <ComponentRef Id="ChromeExtensionIcons" />
       <ComponentRef Id="StartMenuShortcut" />
     </Feature>
   </Package>
