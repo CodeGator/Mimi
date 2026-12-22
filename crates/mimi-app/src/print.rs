@@ -1,17 +1,14 @@
-//! Printing: the selected secrets are laid out as a web page, which the default browser shows and
-//! prints (a printer, "Microsoft Print to PDF", ...).
+//! Printing: the selected secrets are laid out as a web page, which a print window inside Mimi
+//! shows and prints (a printer, "Microsoft Print to PDF", ...).
 //!
-//! The page holds the secrets in plain text, so it is never written to a file. Mimi serves it
-//! once, from a throwaway address that only this computer can reach and that has a long random
-//! name, and then stops: nothing is left on disk for anything to find, and a second request, or a
-//! wrong name, gets nothing. If the browser has not asked within a minute, or the vault is locked
-//! first, the page is dropped.
+//! The page holds the secrets in plain text, so it is never written to a file or sent to a
+//! browser. The window is a WebView2 (the engine Windows has for Edge) that gets the page from
+//! memory through a private address that exists only inside the window. Its profile is private
+//! and deleted when the window closes, and nothing listens on the network. The window closes after
+//! printing, or when the vault is locked.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
 
 use mimi_core::query::{self, Expiry};
 use mimi_core::secret::{Kind, Secret, keys};
@@ -146,7 +143,7 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
          <body><div class=\"cover\"><h1>Mimi</h1><p class=\"date\">{}</p>\
          <p class=\"warn\">This document contains confidential {noun}. Do not share it with anyone. \
          Store or destroy it securely.</p></div>{body}\
-         <script>window.addEventListener('afterprint', function () {{ document.body.innerHTML = '<p style=\"font:16px sans-serif;padding:2em\">Printed. The secrets have been removed from this page: you can close this tab.</p>'; }});window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 300); }});</script>\
+         <script>window.addEventListener('afterprint', function () {{ document.body.innerHTML = ''; if (window.ipc) {{ window.ipc.postMessage('done'); }} }});window.addEventListener('load', function () {{ setTimeout(function () {{ window.print(); }}, 300); }});</script>\
          </body></html>",
         jiff::ZonedDateTime::now().strftime("%x %X"),
     );
@@ -154,190 +151,168 @@ pub(crate) fn page(kind: &Kind, secrets: &[&Secret]) -> String {
     html
 }
 
-/// How long the page waits for the browser to ask for it.
-const WAIT: Duration = Duration::from_secs(60);
-
-/// A page waiting for the browser, or already handed over.
+/// A page being shown in a print window, or finished.
 pub(crate) struct Handoff {
-    cancel: Arc<AtomicBool>,
     done: Arc<AtomicBool>,
+    #[cfg(windows)]
+    close: tao::event_loop::EventLoopProxy<()>,
 }
 
+#[cfg(windows)]
 impl Handoff {
-    /// Drops the page if it has not been handed over yet.
+    /// Closes the print window, which drops the page.
     pub(crate) fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+        let _ = self.close.send_event(());
     }
 
-    /// Whether the page was handed over, or given up.
+    /// Whether the window has closed and the page is gone.
     pub(crate) fn finished(&self) -> bool {
         self.done.load(Ordering::Relaxed)
     }
 }
 
-/// Wrong requests allowed before the page is dropped: only someone probing makes them.
-const MAX_BAD_REQUESTS: usize = 5;
-/// Connections handled at once.
-const MAX_CONNECTIONS: usize = 16;
-/// How long a connection has to send its whole request, however it spaces the bytes.
-const REQUEST_TIME: Duration = Duration::from_secs(5);
+/// How long to wait for the print window to come up.
+#[cfg(windows)]
+const START_TIME: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// What the threads that answer share.
-struct Shared {
-    /// The page, until it is handed over or dropped.
-    page: Mutex<Option<String>>,
-    /// The path that gets it, and the host name it must be asked for under.
-    path: String,
-    host: String,
-    /// The time a request may take to arrive.
-    request_time: Duration,
-    /// Requests for anything else, and connections being handled.
-    bad: AtomicUsize,
-    active: AtomicUsize,
-    /// Set to drop the page.
-    cancel: Arc<AtomicBool>,
-}
+/// Shows the page in a window of its own, which prints it. The window is a WebView2 (the engine
+/// Windows already has for Edge) inside Mimi: the page goes to it from memory, with no address
+/// and no browser, and its profile is private and deleted when the window closes.
+#[cfg(windows)]
+pub(crate) fn open(html: String) -> Result<Handoff, String> {
+    use std::sync::mpsc;
 
-/// Whether two texts are equal, in a time that does not depend on where they differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-/// Serves `html` once, and returns the address to open and the handle to the wait.
-fn serve(html: String) -> Result<(String, Handoff), String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let name = format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    let url = format!("http://127.0.0.1:{port}/{name}");
-    let (cancel, done) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicBool::new(false)),
-    );
-    let handoff = Handoff {
-        cancel: cancel.clone(),
-        done: done.clone(),
-    };
-    let shared = Arc::new(Shared {
-        page: Mutex::new(Some(html)),
-        path: format!("/{name}"),
-        host: format!("127.0.0.1:{port}"),
-        request_time: REQUEST_TIME,
-        bad: AtomicUsize::new(0),
-        active: AtomicUsize::new(0),
-        cancel,
-    });
+    let page = Arc::new(Mutex::new(Some(html.into_bytes())));
+    let done = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel();
+    let (thread_page, thread_done) = (page, done.clone());
     std::thread::Builder::new()
         .name("mimi-print".into())
         .spawn(move || {
-            let deadline = Instant::now() + WAIT;
-            while Instant::now() < deadline && !shared.cancel.load(Ordering::Relaxed) {
-                match listener.accept() {
-                    Ok((stream, _)) if shared.active.load(Ordering::Relaxed) < MAX_CONNECTIONS => {
-                        shared.active.fetch_add(1, Ordering::Relaxed);
-                        let shared = shared.clone();
-                        // A browser may open a connection it never uses: each gets a thread.
-                        std::thread::spawn(move || {
-                            answer(stream, &shared);
-                            shared.active.fetch_sub(1, Ordering::Relaxed);
-                        });
-                    }
-                    // Too many at once: this one is dropped unanswered.
-                    Ok(_) => {}
-                    Err(_) => std::thread::sleep(Duration::from_millis(25)),
-                }
-                if shared.page.lock().map_or(true, |p| p.is_none()) {
-                    break;
-                }
-            }
+            let result = window::run(&thread_page, &tx);
             // Whatever was not handed over is wiped.
-            if let Ok(mut p) = shared.page.lock()
+            if let Ok(mut p) = thread_page.lock()
                 && let Some(mut text) = p.take()
             {
                 zeroize::Zeroize::zeroize(&mut text);
             }
-            done.store(true, Ordering::Relaxed);
+            if let Err(e) = result {
+                let _ = tx.send(Err(e));
+            }
+            thread_done.store(true, Ordering::Relaxed);
         })
         .map_err(|e| e.to_string())?;
-    Ok((url, handoff))
+    match rx.recv_timeout(START_TIME) {
+        Ok(Ok(close)) => Ok(Handoff { done, close }),
+        Ok(Err(e)) => Err(format!("Could not open the print window: {e}")),
+        Err(_) => Err("The print window did not start.".to_owned()),
+    }
 }
 
-/// Answers one request: the page for its name, once; nothing for anything else.
-fn answer(mut stream: TcpStream, shared: &Shared) {
-    let _ = stream.set_nonblocking(false);
-    let _ = stream.set_write_timeout(Some(shared.request_time));
-    // The whole request must arrive in this time, however slowly it is dripped.
-    let end = Instant::now() + shared.request_time;
-    let mut head = Vec::new();
-    let mut buf = [0u8; 1024];
-    while head.len() < 8192 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
-        let left = end.saturating_duration_since(Instant::now());
-        if left.is_zero() || stream.set_read_timeout(Some(left)).is_err() {
-            break;
-        }
-        match stream.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => head.extend_from_slice(&buf[..n]),
-        }
+#[cfg(not(windows))]
+impl Handoff {
+    pub(crate) fn cancel(&self) {}
+
+    pub(crate) fn finished(&self) -> bool {
+        self.done.load(Ordering::Relaxed)
     }
-    // A connection that sent nothing (a browser warming up) is not a request.
-    if head.is_empty() {
-        return;
-    }
-    let text = String::from_utf8_lossy(&head);
-    let mut lines = text.lines();
-    let first = lines.next().unwrap_or_default();
-    let right_host = lines.any(|l| {
-        l.split_once(':').is_some_and(|(k, v)| {
-            k.eq_ignore_ascii_case("host") && same(v.trim().as_bytes(), shared.host.as_bytes())
-        })
-    });
-    let asked = first
-        .strip_prefix("GET ")
-        .and_then(|r| r.split(' ').next())
-        .unwrap_or_default();
-    let wanted = same(asked.as_bytes(), shared.path.as_bytes()) && right_host;
-    let body = if wanted {
-        shared.page.lock().ok().and_then(|mut p| p.take())
-    } else {
-        None
-    };
-    let Some(mut body) = body else {
-        // Asking for anything else, or twice, is what a prober does: a few tries and the page is
-        // dropped.
-        if shared.bad.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_BAD_REQUESTS {
-            shared.cancel.store(true, Ordering::Relaxed);
-        }
-        let _ = stream
-            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
-        return;
-    };
-    let header = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\
-         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n\
-         X-Frame-Options: DENY\r\nCross-Origin-Resource-Policy: same-origin\r\n\
-         Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n\
-         Connection: close\r\n\r\n",
-        body.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(body.as_bytes());
-    let _ = stream.flush();
-    zeroize::Zeroize::zeroize(&mut body);
 }
 
-/// Hands the page to the default browser, through a one-time local address.
-pub(crate) fn open(html: String) -> Result<Handoff, String> {
-    let (url, handoff) = serve(html)?;
-    if let Err(e) = webbrowser::open(&url) {
-        handoff.cancel();
-        return Err(format!("Could not open the browser to print: {e}"));
+#[cfg(not(windows))]
+pub(crate) fn open(mut html: String) -> Result<Handoff, String> {
+    zeroize::Zeroize::zeroize(&mut html);
+    Err("Printing is only available on Windows.".to_owned())
+}
+
+#[cfg(windows)]
+mod window {
+    use std::borrow::Cow;
+    use std::sync::mpsc::Sender;
+    use std::sync::{Arc, Mutex};
+
+    use tao::dpi::LogicalSize;
+    use tao::event::{Event, WindowEvent};
+    use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+    use tao::platform::run_return::EventLoopExtRunReturn;
+    use tao::platform::windows::EventLoopBuilderExtWindows;
+    use tao::window::WindowBuilder;
+    use wry::WebContext;
+    use wry::WebViewBuilder;
+    use wry::http::{Response, header::CONTENT_TYPE};
+
+    /// The one address the window may show (answered from memory, never from the network).
+    const ADDRESS: &str = "http://mimi.localhost/page";
+
+    /// Runs the print window until it closes. Sends the way to close it once it is up.
+    pub(super) fn run(
+        page: &Arc<Mutex<Option<Vec<u8>>>>,
+        started: &Sender<Result<EventLoopProxy<()>, String>>,
+    ) -> Result<(), String> {
+        let mut events = EventLoopBuilder::<()>::with_user_event()
+            .with_any_thread(true)
+            .build();
+        let window = WindowBuilder::new()
+            .with_title("Mimi - Print")
+            .with_inner_size(LogicalSize::new(900.0, 700.0))
+            .build(&events)
+            .map_err(|e| e.to_string())?;
+        let proxy = events.create_proxy();
+        let profile = std::env::temp_dir().join(format!("mimi-print-{}", uuid::Uuid::new_v4()));
+        let mut context = WebContext::new(Some(profile.clone()));
+        let served = page.clone();
+        let closer = proxy.clone();
+        let built = WebViewBuilder::new_with_web_context(&mut context)
+            .with_incognito(true)
+            .with_custom_protocol("mimi".into(), move |_, _| {
+                // The page is given once.
+                let body = served.lock().ok().and_then(|mut p| p.take());
+                let status = if body.is_some() { 200 } else { 404 };
+                Response::builder()
+                    .status(status)
+                    .header(CONTENT_TYPE, "text/html; charset=utf-8")
+                    .body(Cow::Owned(body.unwrap_or_default()))
+                    .unwrap_or_default()
+            })
+            .with_navigation_handler(|url| url == ADDRESS)
+            .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+            .with_ipc_handler(move |_| {
+                let _ = closer.send_event(());
+            })
+            .with_url(ADDRESS)
+            .build(&window);
+        let webview = match built {
+            Ok(w) => w,
+            Err(e) => {
+                drop(context);
+                let _ = std::fs::remove_dir_all(&profile);
+                return Err(e.to_string());
+            }
+        };
+        let _ = started.send(Ok(proxy));
+        events.run_return(move |event, _, flow| {
+            *flow = ControlFlow::Wait;
+            let _keep = (&window, &webview);
+            if matches!(
+                event,
+                Event::UserEvent(())
+                    | Event::WindowEvent {
+                        event: WindowEvent::CloseRequested,
+                        ..
+                    }
+            ) {
+                *flow = ControlFlow::Exit;
+            }
+        });
+        drop(context);
+        // The engine lets go of its folder a moment after the window closes.
+        for _ in 0..20 {
+            if std::fs::remove_dir_all(&profile).is_ok() || !profile.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+        Ok(())
     }
-    Ok(handoff)
 }
 
 #[cfg(test)]
@@ -366,167 +341,6 @@ mod tests {
     fn empty_fields_print_as_a_dash() {
         let s = Secret::new(Kind::Note, "N", &Fields::default());
         assert!(page(&Kind::Note, &[&s]).contains("<td>—</td>"));
-    }
-
-    fn get(url: &str, host_override: Option<&str>) -> (String, String) {
-        let rest = url.strip_prefix("http://").unwrap();
-        let (host, path) = rest.split_once('/').unwrap();
-        let mut stream = TcpStream::connect(host).unwrap();
-        let host = host_override.unwrap_or(host);
-        write!(stream, "GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
-        let mut out = String::new();
-        stream.read_to_string(&mut out).unwrap();
-        let (head, body) = out.split_once("\r\n\r\n").unwrap_or((&out, ""));
-        (
-            head.lines().next().unwrap_or_default().to_owned(),
-            body.to_owned(),
-        )
-    }
-
-    #[test]
-    fn the_page_is_served_once_and_only_to_its_own_address() {
-        let (url, handoff) = serve("<p>secret</p>".to_owned()).unwrap();
-        let wrong = url.rsplit_once('/').unwrap().0.to_owned() + "/nope";
-        assert!(get(&wrong, None).0.contains("404"));
-        assert!(
-            get(&url, Some("evil.example")).0.contains("404"),
-            "another host name is refused"
-        );
-        let (status, body) = get(&url, None);
-        assert!(status.contains("200"));
-        assert_eq!(body, "<p>secret</p>");
-        // Handed over: the server stops, and nothing more is given.
-        for _ in 0..100 {
-            if handoff.finished() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(handoff.finished());
-        assert!(
-            TcpStream::connect(
-                url.rsplit_once('/')
-                    .unwrap()
-                    .0
-                    .trim_start_matches("http://")
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn a_request_dripped_slowly_is_cut_off() {
-        let (a, b) = {
-            let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            let c = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-            (c, l.accept().unwrap().0)
-        };
-        let shared = Shared {
-            page: Mutex::new(Some("<p>secret</p>".to_owned())),
-            path: "/x".into(),
-            host: "h".into(),
-            request_time: Duration::from_millis(300),
-            bad: AtomicUsize::new(0),
-            active: AtomicUsize::new(0),
-            cancel: Arc::new(AtomicBool::new(false)),
-        };
-        // A client that sends a byte every 100 ms and never finishes the request.
-        let dripper = std::thread::spawn(move || {
-            let mut a = a;
-            for _ in 0..40 {
-                if a.write_all(b"G").is_err() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        });
-        let started = Instant::now();
-        answer(b, &shared);
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "it kept waiting"
-        );
-        assert!(
-            shared.page.lock().unwrap().is_some(),
-            "nothing was handed over"
-        );
-        dripper.join().unwrap();
-    }
-
-    #[test]
-    fn a_cancelled_page_is_dropped() {
-        let (_url, handoff) = serve("<p>secret</p>".to_owned()).unwrap();
-        handoff.cancel();
-        for _ in 0..100 {
-            if handoff.finished() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(handoff.finished());
-    }
-
-    #[test]
-    fn probing_drops_the_page() {
-        let (url, handoff) = serve("<p>secret</p>".to_owned()).unwrap();
-        let wrong = url.rsplit_once('/').unwrap().0.to_owned() + "/guess";
-        for _ in 0..MAX_BAD_REQUESTS {
-            assert!(get(&wrong, None).0.contains("404"));
-        }
-        for _ in 0..100 {
-            if handoff.finished() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(handoff.finished(), "the page was dropped");
-    }
-
-    /// Fetches the page with a real browser (Edge, headless) and checks that it arrives whole and
-    /// only once. Run by hand: `cargo test -p mimi-app -- --ignored real_browser`.
-    #[test]
-    #[ignore = "needs Microsoft Edge"]
-    fn real_browser_gets_the_page_once() {
-        let edge =
-            std::path::Path::new(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe");
-        if !edge.exists() {
-            return;
-        }
-        let secret = Secret::new(
-            Kind::Login,
-            "Bank <b>",
-            &mimi_core::secret::Fields {
-                password: "hunter2-real-browser".into(),
-                ..Default::default()
-            },
-        );
-        let (url, handoff) = serve(page(&Kind::Login, &[&secret])).unwrap();
-        let profile = std::env::temp_dir().join(format!("mimi-edge-test-{}", uuid::Uuid::new_v4()));
-        let out = std::process::Command::new(edge)
-            .arg("--headless=new")
-            .arg("--disable-gpu")
-            .arg(format!("--user-data-dir={}", profile.display()))
-            .arg("--dump-dom")
-            .arg(&url)
-            .output()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(&profile);
-        let dom = String::from_utf8_lossy(&out.stdout);
-        assert!(
-            dom.contains("hunter2-real-browser"),
-            "the page reached the browser"
-        );
-        assert!(dom.contains("Bank &lt;b&gt;"), "and was escaped");
-        for _ in 0..100 {
-            if handoff.finished() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(
-            handoff.finished(),
-            "the server stopped once it had served the page"
-        );
     }
 
     #[test]
@@ -585,5 +399,42 @@ mod tests {
              <div class=\"field\"><span class=\"label\">Comments</span><span class=\"value\">—</span></div>\
              </article>"
         ));
+    }
+
+    /// Opens the print window with a page that closes it from its own script, which shows that the
+    /// page arrived from memory and could talk back. Run by hand:
+    /// `cargo test -p mimi-app -- --ignored print_window`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs WebView2 and opens a window"]
+    fn print_window_gets_the_page_and_closes() {
+        let job = open(
+            "<html><body><script>window.ipc.postMessage('done');</script></body></html>".to_owned(),
+        )
+        .unwrap();
+        for _ in 0..200 {
+            if job.finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(job.finished(), "the page ran and closed the window");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs WebView2 and opens a window"]
+    fn print_window_closes_when_cancelled() {
+        let job = open("<p>secret</p>".to_owned()).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert!(!job.finished());
+        job.cancel();
+        for _ in 0..200 {
+            if job.finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(job.finished());
     }
 }

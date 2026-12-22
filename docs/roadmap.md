@@ -3,7 +3,7 @@
 The one place for features and future work. Being listed here does not mean it is agreed.
 
 - [x] Focus the running window when a second copy is started.
-- [ ] Print without going through the browser (the page is no longer written to disk, but the browser still sees it).
+- [x] Print without going through the browser: a print window inside Mimi (WebView2) shows the page from memory.
 - [ ] Recovery key, for a forgotten master password. There is no way to recover a vault without
   the password or a key, and a back door is not an option, so this would be opt-in and kept by the
   user:
@@ -72,8 +72,8 @@ Larger bets:
 - [ ] Browser autofill through a native-messaging host and a small extension. Biggest usability gain and
   biggest security surface; needs its own threat model.
 - [ ] Portable mode: a flag or marker file keeps the data folder beside the exe (`--data` exists).
-- [ ] Linux and macOS builds. The clipboard-history exclusion, the instance lock and the print server
-  each need a per-platform path.
+- [ ] Linux and macOS builds. The clipboard-history exclusion, the instance lock and the print window
+  (WebView2) each need a per-platform path.
 - [ ] Command-line helper (`mimi get <name>`) that asks for the master password. Another place secrets
   could leak.
 

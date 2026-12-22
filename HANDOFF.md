@@ -17,9 +17,9 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
 ## Open work
 
 - A second copy asks the first to come forward (`instance.rs`, `mimi.show`).
-- Print: the page is never written to a file. `print.rs` serves it once on a random 127.0.0.1 address
-  (long random path, Host checked, wiped after serving, dropped after 60 s or on lock) and the default
-  browser shows and prints it.
+- Print: the page is never written to a file or sent to a browser. `print.rs` shows it in a WebView2
+  window inside Mimi (`wry`/`tao`, own thread, page from memory via a `mimi` custom protocol, private
+  profile in the temp folder, deleted on close). It prints on load and closes after printing or on lock.
 - Welcome tour (`tour.rs`, ported from Dunbrec's): shown once on a vault made in this version; a vault that
   already existed counts as seen. Flag `tourSeen` in `config.json`; Options > Welcome tour turns it on/off or shows it
   now. Scene for screenshots: `--show tour` (`tour3` for the third card). Not tried by hand yet.
@@ -55,9 +55,9 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
   The printed page blanks itself after printing.
 - Memory: secrets, editor and password forms zeroize on drop; egui's memory is cleared on lock and
   after password dialogs. Limits: pagefile, reallocation copies and same-user malware.
-- Print server: constant-time path compare, GET only, 5 bad requests drop the page, 16 connections
-  at most. The URL token is visible on the browser's command line to the same user. Real-browser
-  test: `cargo test -p mimi-app -- --ignored` (needs Edge; the clipboard test replaces the clipboard).
+- Print window: needs the WebView2 runtime (part of Windows 11). Tests that open it:
+  `cargo test -p mimi-app -- --ignored print_window` (the ignored clipboard test replaces the
+  clipboard). `deny.toml` excepts four MPL-2.0 crates that only wry's Android-only dependency pulls in.
 - Updates (Help > Check for updates, ported from Dunbrec): only on request, nothing sent but the name
   "Mimi", unsigned releases accepted by the user (checksum only). The first real update needs a
   published release with the MSI and `SHA256SUMS.txt`: **not yet tried end to end**.

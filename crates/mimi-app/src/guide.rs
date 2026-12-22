@@ -107,13 +107,12 @@ const GUIDE: &[Section] = &[
         title: "Printing",
         text: &[
             "Tick the items and choose Print selected. Mimi asks for your master password, then \
-             lays the items out as a page and opens it in your default web browser, which shows \
-             its print dialog. Printing to a PDF works too.",
-            "The page is never saved as a file. Mimi hands it to the browser once, through a \
-             temporary address that only your computer can reach, and then stops serving it. If \
-             the browser does not ask within a minute, or you lock the vault first, the page is \
-             dropped. After printing, or cancelling the print dialog, the page empties itself: \
-             close the tab.",
+             lays the items out as a page in a print window of its own, which shows the Windows \
+             print dialog. Printing to a PDF works too.",
+            "The page is never saved as a file, and your web browser never sees it: the window \
+             is part of Mimi and gets the page from memory. After printing, or cancelling the \
+             print dialog, the window closes and the page is dropped. Locking the vault closes \
+             it too.",
             "A printout is plain text on paper. Keep it somewhere safe, and destroy it when you \
              no longer need it.",
         ],
