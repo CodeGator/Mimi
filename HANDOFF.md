@@ -1,7 +1,7 @@
 # Handoff
 
 Mimi 2.2.0 (2.1.0 is released): a Rust/egui rewrite of MimiDesktop (Electron, v1.4.0) as a feature-for-feature port,
-with files 100% compatible with it. Patterned on the Dunbrec repo (layout, lints, CI, installer).
+whose vault, export, backup and settings files it still reads and writes as MimiDesktop does (as of 2.1.0; pre-2.0 compatibility is no longer a goal, but the vaults Mimi writes now must not be broken without asking). Patterned on the Dunbrec repo (layout, lints, CI, installer).
 Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub" in `CLAUDE.md`.
 
 ## Status
@@ -59,7 +59,7 @@ Current version branch: `2.2.0` (unreleased). Releases follow "Release to GitHub
   published release with the MSI and `SHA256SUMS.txt`: **not yet tried end to end**.
 - Only one copy of Mimi may run (two would overwrite each other's changes to the vault).
 - No system tray: MimiDesktop's tray logic is deliberately not ported.
-- Compatible with MimiDesktop files: yes, byte for byte. Own folder `%APPDATA%\Mimi`; no
+- Files match MimiDesktop's byte for byte today (vault scrypt N is accepted up to 2^18). Own folder `%APPDATA%\Mimi`; no
   migration or search for Electron folders. MIT licence. egui.
 - Deliberate differences from MimiDesktop: real error messages for non-password unlock errors;
   only wrong passwords count toward the lockout; changing the data location never overwrites a
