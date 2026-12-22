@@ -77,12 +77,7 @@ fn main() -> eframe::Result {
         }
         return Ok(());
     }
-    if autofill.is_some()
-        && only_copy.is_some()
-        && let Err(e) = autofill::start()
-    {
-        eprintln!("The autofill pipe could not be opened: {e}");
-    }
+    let autofill = autofill.is_some() && only_copy.is_some();
     let size = shot.as_ref().map_or([900.0, 800.0], screenshot::Shot::size);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -107,6 +102,15 @@ fn main() -> eframe::Result {
                 None => {
                     let mut app = app::MimiApp::new(&cc.egui_ctx, folder);
                     app.splash = splash::Splash::new();
+                    if autofill {
+                        let ctx = cc.egui_ctx.clone();
+                        match autofill::start(move || {
+                            ctx.request_repaint_of(egui::ViewportId::ROOT);
+                        }) {
+                            Ok(link) => app.autofill = Some(link),
+                            Err(e) => eprintln!("The autofill pipe could not be opened: {e}"),
+                        }
+                    }
                     let ctx = cc.egui_ctx.clone();
                     app.show_requests = Some(instance::ShowRequests::watch(
                         app.folder.path(),

@@ -31,6 +31,13 @@ fn main() {
             "marty@example.com",
         ),
         ("Gmail", "https://mail.example", "marty.cook@example.com"),
+        // For trying browser autofill on tools/autofill-testpage (two accounts: the dialog lists both).
+        ("Autofill test page", "http://localhost:8765", "test-user"),
+        (
+            "Autofill test page (second)",
+            "localhost:8765",
+            "second-user",
+        ),
         ("GitHub", "https://github.com", "martycook"),
         ("Netflix", "https://netflix.example", "family@example.com"),
         ("Router admin", "http://192.168.1.1", "admin"),

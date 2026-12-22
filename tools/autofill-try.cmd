@@ -7,11 +7,11 @@ cd /d "%~dp0.."
 cargo build -p mimi-app -p mimi-host || exit /b 1
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\autofill-dev.ps1 || exit /b 1
 set "SCRATCH=%TEMP%\mimi-autofill-try"
-if not exist "%SCRATCH%" mkdir "%SCRATCH%"
+if not exist "%SCRATCH%\vault.enc" cargo run -q -p mimi-core --example seed_demo -- "%SCRATCH%"
 set "MIMI_AUTOFILL_KEY_DIR=%CD%\target\autofill-dev\key"
 start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%" --autofill-prototype
 echo.
-echo Mimi is starting (a scratch vault, not yours).
+echo Mimi is starting over a scratch vault, not yours. Unlock it with: demo master password
 echo In Chrome: chrome://extensions, turn on Developer mode, Load unpacked, choose:
 echo   %CD%\extension
 echo then click the Mimi icon. It should say "Connected to Mimi".

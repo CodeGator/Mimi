@@ -1,5 +1,6 @@
-// Prototype (step 2 of docs/autofill.md). A click on the button asks the running Mimi for a login for
-// this page's origin and fills the page's login form with it. The login is made up by Mimi for now.
+// Prototype (docs/autofill.md). A click on the button asks the running Mimi for a login for this
+// page's origin. Mimi asks you to confirm in its own window, and only then answers; the page's login
+// form is filled with what it gives.
 //
 // Nothing happens until the button is clicked: there is no content script and no access to pages.
 // `activeTab` gives access to the one tab, for this click only.
@@ -55,7 +56,10 @@ document.getElementById("fill").addEventListener("click", async () => {
   const answer = await ask({ v: 1, id: String(Date.now()), type: "find", origin });
   if (!answer) return say("Mimi's helper is not available.");
   if (answer.status === "unavailable") return say("Mimi is not running with autofill on.");
-  if (answer.status === "no_match") return say("Mimi has no login for this site.");
+  if (answer.status === "locked") return say("Mimi is locked. Unlock it, then try again.");
+  if (answer.status === "declined") return say("Not filled: you said no, or Mimi was not answered in time.");
+  if (answer.status === "busy") return say("Mimi is already asking about another request.");
+  if (answer.status === "no_match") return say("Mimi has no login for this exact site.");
   if (answer.status !== "ok") return say("Mimi could not answer for this page.");
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },

@@ -5,8 +5,9 @@
 //! over a named pipe as one line of JSON, and gives Mimi's one-line answer back to the browser. This
 //! module holds the framing and the messages, so that both ends agree and both can be tested.
 //!
-//! Steps 1 and 2 of the design (`docs/autofill.md`): the messages are `ping`, `hello` and `find`. In
-//! this prototype `find` is answered with a made-up login, never one from a vault.
+//! The messages are `ping`, `hello` and `find` (see `docs/autofill.md`). `find` is the only one that
+//! can carry a secret, and what answers it is the caller's: [`answer`] is given a function that
+//! decides, so that the vault, the matching and the user's confirmation stay in the app.
 //!
 //! Pipe names are shared by the whole computer, and anyone can list them, so another program could
 //! make Mimi's pipe first and answer the helper itself. Mimi therefore keeps a random key in a file
@@ -276,6 +277,63 @@ pub struct Login {
     pub password: Zeroizing<String>,
 }
 
+/// What a `find` found out.
+pub enum Found {
+    /// The login to give, which the user has confirmed.
+    Login(Login),
+    /// Nothing in the vault is for this site.
+    NoMatch,
+    /// The vault is locked.
+    Locked,
+    /// The user said no, or did not answer in time.
+    Declined,
+    /// Another request is being decided.
+    Busy,
+}
+
+/// The `scheme` and host (lower case, no port) of an address or an origin. A saved login's address
+/// may have no scheme (`example.com/login`), which counts as `https`. `None` for anything with a
+/// user name, or with characters a host name does not have.
+fn scheme_and_host(address: &str) -> Option<(&'static str, String)> {
+    let address = address.trim();
+    let (scheme, rest) = match address.split_once("://") {
+        Some((s, r)) if s.eq_ignore_ascii_case("https") => ("https", r),
+        Some((s, r)) if s.eq_ignore_ascii_case("http") => ("http", r),
+        Some(_) => return None,
+        None => ("https", address),
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some(_) => return None,
+        None => authority,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let ok = !host.is_empty()
+        && !host.starts_with(['.', '-'])
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    ok.then_some((scheme, host))
+}
+
+/// Whether a saved login's address is for the page at `origin`: the same host, exactly. A
+/// subdomain, a parent domain or a lookalike is a different site. `http` counts only for
+/// `localhost` and `127.0.0.1`, where the page is `http` too. (No public-suffix list yet.)
+pub fn login_matches(origin: &str, login_url: &str) -> bool {
+    if !valid_origin(origin) {
+        return false;
+    }
+    let (Some((scheme, host)), Some((login_scheme, login_host))) =
+        (scheme_and_host(origin), scheme_and_host(login_url))
+    else {
+        return false;
+    };
+    let local = matches!(host.as_str(), "localhost" | "127.0.0.1");
+    host == login_host && (scheme == login_scheme || (local && login_scheme == "https"))
+}
+
 /// Whether `origin` is one a login may be asked for: `https://host[:port]`, or `http://localhost` (or
 /// `127.0.0.1`) while developing. Only the origin: no path, user name or query, so that nothing the
 /// page puts in an address can pass for a different site.
@@ -335,13 +393,9 @@ impl<'a> Answer<'a> {
 /// `find` is asked, with the origin, for the login to give; it is never asked for an origin that
 /// is not [`valid_origin`]. Never fails: a request that cannot be understood gets an `error`
 /// answer, which says nothing about why.
-pub fn answer(
-    request: &[u8],
-    key: &Key,
-    find: &dyn Fn(&str) -> Option<Login>,
-) -> Zeroizing<Vec<u8>> {
+pub fn answer(request: &[u8], key: &Key, find: &dyn Fn(&str) -> Found) -> Zeroizing<Vec<u8>> {
     let parsed: Option<Request> = serde_json::from_slice(request).ok();
-    let found: Option<Login>;
+    let found: Found;
     let answer = match &parsed {
         Some(r) if r.v == 1 && r.id.len() <= 64 => match r.kind.as_str() {
             "ping" => Answer {
@@ -360,12 +414,15 @@ pub fn answer(
                 Some(origin) => {
                     found = find(origin);
                     match &found {
-                        Some(login) => Answer {
+                        Found::Login(login) => Answer {
                             username: Some(login.username.as_str()),
                             password: Some(login.password.as_str()),
                             ..Answer::new(&r.id, "ok")
                         },
-                        None => Answer::new(&r.id, "no_match"),
+                        Found::NoMatch => Answer::new(&r.id, "no_match"),
+                        Found::Locked => Answer::new(&r.id, "locked"),
+                        Found::Declined => Answer::new(&r.id, "declined"),
+                        Found::Busy => Answer::new(&r.id, "busy"),
                     }
                 }
             },
@@ -385,8 +442,8 @@ pub fn answer(
 mod tests {
     use super::*;
 
-    fn no_login(_: &str) -> Option<Login> {
-        None
+    fn no_login(_: &str) -> Found {
+        Found::NoMatch
     }
 
     #[test]
@@ -578,7 +635,7 @@ mod tests {
         let asked = std::cell::RefCell::new(Vec::new());
         let find = |origin: &str| {
             asked.borrow_mut().push(origin.to_owned());
-            Some(Login {
+            Found::Login(Login {
                 username: Zeroizing::new("u".into()),
                 password: Zeroizing::new("p".into()),
             })
@@ -621,5 +678,43 @@ mod tests {
                 .unwrap()
                 .contains("no_match")
         );
+    }
+
+    #[test]
+    fn a_login_is_for_its_own_host_and_no_other() {
+        let yes = [
+            ("https://example.com", "https://example.com"),
+            ("https://example.com", "example.com"),
+            ("https://example.com", "https://example.com/login?next=/"),
+            ("https://example.com", "HTTPS://Example.COM:443/x"),
+            ("https://example.com:8443", "https://example.com"),
+            ("https://example.com", " https://example.com. "),
+            ("http://localhost:8765", "http://localhost:8765/login"),
+            ("http://localhost:8765", "localhost"),
+        ];
+        for (origin, url) in yes {
+            assert!(login_matches(origin, url), "{origin} vs {url}");
+        }
+        let no = [
+            ("https://example.com", "https://www.example.com"),
+            ("https://www.example.com", "https://example.com"),
+            ("https://example.com", "https://example.com.evil.example"),
+            ("https://example.com", "https://evil.example/example.com"),
+            ("https://example.com", "https://evil.example?x=example.com"),
+            ("https://example.com", "https://example.com@evil.example"),
+            ("https://example.com", "https://exampIe.com"),
+            ("https://example.com", "https://example.co"),
+            ("https://example.com", "http://example.com"),
+            ("https://example.com", "ftp://example.com"),
+            ("https://example.com", ""),
+            ("https://example.com", "https://"),
+            ("http://example.com", "http://example.com"),
+            ("https://example.com", "https://example.com:port"),
+            ("http://localhost", "http://example.com"),
+            ("javascript://localhost", "localhost"),
+        ];
+        for (origin, url) in no {
+            assert!(!login_matches(origin, url), "{origin} vs {url}");
+        }
     }
 }

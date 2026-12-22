@@ -260,6 +260,9 @@ pub(crate) struct MimiApp {
     pub tour_due: bool,
     /// Second copies asking for the window (none in tests and screenshot runs).
     pub show_requests: Option<crate::instance::ShowRequests>,
+    /// Browser autofill (`autofill.rs`): the pipe's requests, and the one waiting for an answer.
+    pub autofill: Option<crate::autofill::Link>,
+    pub autofill_prompt: Option<crate::autofill::Prompt>,
     title: String,
 }
 
@@ -343,6 +346,8 @@ impl MimiApp {
             tour: None,
             tour_due: false,
             show_requests: None,
+            autofill: None,
+            autofill_prompt: None,
             title: String::new(),
         }
     }
@@ -414,6 +419,7 @@ impl MimiApp {
         self.backup_status = None;
         self.lists = Default::default();
         self.cancel_printing();
+        self.drop_autofill_prompt(mimi_core::autofill::Found::Locked);
         self.clipboard.clear_now();
         self.scrub = true;
         if let Some(v) = &self.vault {
@@ -622,6 +628,7 @@ impl MimiApp {
         if let Some(due) = self.clipboard.due_in() {
             ctx.request_repaint_after(due + Duration::from_millis(50));
         }
+        self.poll_autofill(ctx);
         self.watch_activity(ctx);
         if std::mem::take(&mut self.scrub) {
             // egui keeps typed text, and an undo history of it, in its memory.
@@ -781,6 +788,7 @@ impl MimiApp {
         }
         self.editor_dialog(ctx);
         self.delete_dialog(ctx);
+        self.autofill_dialog(ctx);
         self.reauth_dialog(ctx);
         self.change_password_dialog(ctx);
         self.export_dialogs(ctx);

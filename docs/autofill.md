@@ -36,9 +36,11 @@ Chrome page ── content script ── extension service worker ══ native 
 
 - The extension sends the page's **origin** (scheme, host, port) as the browser reports it, from the
   top-level frame the user clicked in. Mimi, not the extension, decides what matches.
-- Only `https` (and `http://localhost` for development). Mimi compares the login's `url` field by exact host,
-  or a subdomain of it, using the public-suffix list for "same site". A lookalike (`paypa1.com`,
-  `paypal.com.evil.example`) does not match.
+- Only `https` (and `http://localhost` / `127.0.0.1` for development). A login matches only when its saved
+  address has **exactly the same host** (case-insensitive, ignoring port and a trailing dot). A subdomain,
+  a parent domain and a lookalike (`paypa1.com`, `paypal.com.evil.example`) are different sites. This is
+  stricter than "same site" and needs no public-suffix list; a login saved for `www.example.com` does not
+  fill on `example.com`, so save the address people actually use. Relaxing it later is a decision.
 - No filling inside cross-origin iframes.
 - If several logins match, the user picks in Mimi.
 - A login with no URL never matches.
@@ -89,6 +91,12 @@ seconds, and ends after a few wrong pairing codes, as the lockout does.
 - Chrome Web Store publication, Edge and Firefox are later.
 
 ## Prototype plan
+
+Step 3a and 3b are built: `find` looks up logins by exact host in the unlocked vault and nothing is sent
+until the user presses Fill in a Mimi dialog (Enter does not press it, so a stray key cannot; the dialog
+lists the matching logins to choose from; it answers `declined` after 30 seconds, on No and on lock). Still
+to do: pairing and Options (3c). To try it, `tools\autofill-try.cmd` makes a scratch vault (master password
+`demo master password`) with two logins for the test page.
 
 Step 1 is built: `mimi-core::autofill` (framing and the `ping` message), `crates/mimi-host`, the pipe in
 `mimi-app/src/autofill.rs` (only with `mimi --autofill-prototype`), `extension/` (a popup that pings Mimi)
