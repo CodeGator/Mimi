@@ -8,6 +8,7 @@
 
 mod about;
 mod app;
+mod autofill;
 mod clipboard;
 mod dialog;
 mod docs;
@@ -49,6 +50,11 @@ fn main() -> eframe::Result {
         }
         args.extend(taken);
     }
+    // Step 1 of browser autofill (docs/autofill.md): off unless asked for.
+    let autofill = args
+        .iter()
+        .position(|a| a == "--autofill-prototype")
+        .map(|at| args.remove(at));
     std::thread::spawn(updates::install::tidy);
     let (shot, args) = screenshot::Shot::take(&args);
     let Some(folder) = (match &shot {
@@ -70,6 +76,12 @@ fn main() -> eframe::Result {
             eprintln!("Mimi is already running, and could not be asked to show itself: {e}");
         }
         return Ok(());
+    }
+    if autofill.is_some()
+        && only_copy.is_some()
+        && let Err(e) = autofill::start()
+    {
+        eprintln!("The autofill pipe could not be opened: {e}");
     }
     let size = shot.as_ref().map_or([900.0, 800.0], screenshot::Shot::size);
     let options = eframe::NativeOptions {

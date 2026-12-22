@@ -26,6 +26,8 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "BSL-1.0",
+    # Public-domain-like, no conditions (interprocess and its helpers).
+    "0BSD",
     "ISC",
     "Zlib",
     "Unicode-3.0",

@@ -23,6 +23,7 @@ serde.workspace = true
 serde_json.workspace = true
 flate2 = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
+interprocess = "2"
 zeroize = "1"
 jiff = "1"
 uuid = { version = "1", features = ["v4"] }
@@ -39,5 +40,6 @@ flate2 = "1"
 
 [target."cfg(windows)".dependencies]
 windows-registry = "0.101"
+widestring = "1"
 wry = "0.58"
 tao = "0.38"

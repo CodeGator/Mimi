@@ -80,6 +80,12 @@ seconds, and ends after a few wrong pairing codes, as the lockout does.
 
 ## Prototype plan
 
+Step 1 is built: `mimi-core::autofill` (framing and the `ping` message), `crates/mimi-host`, the pipe in
+`mimi-app/src/autofill.rs` (only with `mimi --autofill-prototype`), `extension/` (a popup that pings Mimi)
+and `tools/autofill-dev.ps1` (registers the helper for Chrome, or removes it). To try it: run `tools\autofill-try.cmd` (does all of the following except the Chrome part; `tools\autofill-undo.cmd` undoes it). By hand: build, run
+`pwsh tools/autofill-dev.ps1`, start `mimi --autofill-prototype`, load `extension/` unpacked in
+`chrome://extensions`, and click its icon. Undo with `-Remove`.
+
 1. `mimi-host` relay and Mimi's pipe with a fake answer: prove Chrome to Mimi works on this machine.
 2. Extension: find a login form, ask, fill username and password (dispatching input events so sites notice).
 3. Matching, confirmation window, pairing, Options.

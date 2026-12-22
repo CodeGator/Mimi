@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/mimi-core",
     "crates/mimi-app",
+    "crates/mimi-host",
 ]
 
 [workspace.package]

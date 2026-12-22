@@ -15,9 +15,11 @@
 //! - [`query`]: search, sort, paging and API key expiry.
 //! - [`password`]: password strength and the password generator.
 //! - [`health`]: the password health report (reused, weak, old, expiring).
+//! - [`autofill`]: the messages between the browser extension, its helper and Mimi.
 //! - [`lockout`]: the limit on wrong master passwords.
 
 pub mod atomic;
+pub mod autofill;
 pub mod backup;
 pub mod config;
 pub mod crypto;

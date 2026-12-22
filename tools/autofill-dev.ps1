@@ -1,0 +1,39 @@
+<#
+Registers (or removes) the Mimi helper for Chrome, for developing browser autofill. See docs/autofill.md.
+
+  pwsh tools/autofill-dev.ps1 [-HostPath <path to mimi-host.exe>]    register for the current user
+  pwsh tools/autofill-dev.ps1 -Remove                            undo it
+
+It writes a manifest into target/autofill-dev and one registry value under
+HKCU\Software\Google\Chrome\NativeMessagingHosts. Nothing else is touched.
+#>
+param(
+    [string]$HostPath = (Join-Path $PSScriptRoot '..\target\debug\mimi-host.exe'),
+    [switch]$Remove
+)
+$ErrorActionPreference = 'Stop'
+$name = 'com.codegator.mimi'
+# The extension's ID follows from the `key` in extension/manifest.json.
+$extensionId = 'jjgmjfajnccfgpbjancpfoflmpapkfia'
+$key = "HKCU:\Software\Google\Chrome\NativeMessagingHosts\$name"
+$dir = Join-Path $PSScriptRoot '..\target\autofill-dev'
+
+if ($Remove) {
+    if (Test-Path $key) { Remove-Item $key }
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+    'Removed.'
+    return
+}
+$exe = (Resolve-Path $HostPath).Path
+New-Item -ItemType Directory -Force $dir | Out-Null
+$manifest = Join-Path (Resolve-Path $dir).Path "$name.json"
+[ordered]@{
+    name            = $name
+    description     = 'Mimi autofill helper (prototype)'
+    path            = $exe
+    type            = 'stdio'
+    allowed_origins = @("chrome-extension://$extensionId/")
+} | ConvertTo-Json | Set-Content -Encoding ascii $manifest
+New-Item -Force $key | Out-Null
+Set-ItemProperty $key '(default)' $manifest
+"Registered $exe for extension $extensionId."

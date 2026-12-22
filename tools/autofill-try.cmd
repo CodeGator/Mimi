@@ -1,0 +1,16 @@
+@echo off
+rem Tries browser autofill step 1 in Chrome (docs/autofill.md): builds, registers the helper for
+rem this Windows user, and starts Mimi with the autofill pipe on, over a scratch data folder.
+rem Undo with tools\autofill-undo.cmd.
+setlocal
+cd /d "%~dp0.."
+cargo build -p mimi-app -p mimi-host || exit /b 1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\autofill-dev.ps1 || exit /b 1
+set "SCRATCH=%TEMP%\mimi-autofill-try"
+if not exist "%SCRATCH%" mkdir "%SCRATCH%"
+start "" "%CD%\target\debug\mimi.exe" --data "%SCRATCH%" --autofill-prototype
+echo.
+echo Mimi is starting (a scratch vault, not yours).
+echo In Chrome: chrome://extensions, turn on Developer mode, Load unpacked, choose:
+echo   %CD%\extension
+echo then click the Mimi icon. It should say "Connected to Mimi".

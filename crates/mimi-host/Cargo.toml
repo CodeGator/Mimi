@@ -1,0 +1,18 @@
+[package]
+name = "mimi-host"
+description = "Native messaging helper: relays the browser extension's requests to a running Mimi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "mimi-host"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+mimi-core = { path = "../mimi-core" }
+interprocess = "2"
