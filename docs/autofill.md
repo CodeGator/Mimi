@@ -100,7 +100,9 @@ Built and working end to end (Chrome, unpacked extension):
    Mimi button that a content script (`content.js`, top frame of https pages and localhost only) shows inside a
    focused password field or the user name field before it. The script only looks at the fields; a trusted click
    on the button messages the service worker (`background.js`), which takes the origin from the tab, asks Mimi
-   and returns the answer. This covers sign-in pop-ups that do not change the address. Cost: the extension now
+   and returns the answer. This covers sign-in pop-ups that do not change the address, and sites that ask for the user name on a
+   page of its own (a lone email or user name field, with no password field on the page, fills the user name only;
+   the password is filled on the next page with the button there). Cost: the extension now
    asks for access to all https sites (the browser says so on install).
 3. Exact-host matching in the unlocked vault; a Mimi dialog the user answers (Enter does not press Fill);
    pairing with a six-digit code (two minutes, five wrong tries); Options > Browser autofill turns it on or

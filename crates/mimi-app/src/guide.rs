@@ -61,6 +61,9 @@ const GUIDE: &[Section] = &[
             "## Adding and changing",
             "• New opens an empty form. Choose Save to keep it, or Cancel to throw it away.",
             "• Click a row, or choose Edit, to change it. Delete asks before it removes anything.",
+            "• On a login with a web address, Open the website opens it in your browser (only \
+             http and https addresses; an address with no scheme opens as https). Mimi minimizes \
+             itself, without locking the vault, so the browser is in front, and sends nothing itself.",
             "• Copy puts a password or key on the clipboard. Mimi keeps it out of Windows' \
              clipboard history and cloud clipboard, and clears it again after 30 seconds, when \
              you lock the vault and when you quit. If you have copied something else in the \
@@ -107,7 +110,8 @@ const GUIDE: &[Section] = &[
             "Then pair it: choose Pair a browser, and type the six-digit code Mimi shows into the \
              extension's popup. Each browser is paired on its own, and Revoke removes one.",
             "To fill a page, click into its user name or password field: a small red Mimi \
-             button appears inside the field. Click it (or use the Mimi button in the browser's \
+             button appears inside the field. (Sites that ask for the user name first and the password on the next page \
+             need the button on each page.) Click it (or use the Mimi button in the browser's \
              toolbar and choose Fill). Mimi comes forward and asks which login to give. Nothing is \
              sent to the browser until you press Fill in Mimi, and Enter does not press it. If you \
              do nothing for 30 seconds, or the vault is locked, nothing is filled. The extension \

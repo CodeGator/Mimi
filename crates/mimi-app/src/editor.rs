@@ -8,7 +8,7 @@ use zeroize::Zeroize;
 
 use crate::app::{DeleteTarget, MimiApp};
 use crate::dialog::{self, Dialog, paragraph};
-use crate::widgets::password_field;
+use crate::widgets::{password_field, site_address};
 
 /// The password generator's settings and what it made.
 pub(crate) struct Generator {
@@ -115,6 +115,7 @@ impl MimiApp {
         let kind = ed.kind.clone();
         let mut enter_in_field = false;
         let mut to_copy: Option<String> = None;
+        let mut to_open: Option<String> = None;
         let answer = {
             // While the generator is open on top, this form leaves Enter and Escape to it.
             let mut d = Dialog::new("editor", dialog::Kind::Plain, title, &["Cancel", "Save"]);
@@ -163,6 +164,11 @@ impl MimiApp {
                     label(ui, "URL / Website");
                     let r = edit(ui, &mut ed.fields.url, "https://example.com");
                     enter_in_field |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    if let Some(address) = site_address(&ed.fields.url)
+                        && ui.button("Open the website").clicked()
+                    {
+                        to_open = Some(address);
+                    }
                     label(ui, "Username / Email");
                     let r = edit(ui, &mut ed.fields.username, "Optional");
                     enter_in_field |= r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -249,6 +255,9 @@ impl MimiApp {
         };
         if let Some(text) = to_copy {
             self.copy_to_clipboard(ctx, text);
+        }
+        if let Some(address) = to_open {
+            self.open_site(ctx, address);
         }
         let save = answer == Some(1) || (enter_in_field && !generating);
         if answer == Some(0) {

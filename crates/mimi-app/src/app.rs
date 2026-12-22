@@ -249,6 +249,12 @@ pub(crate) struct MimiApp {
     pub show_terms: bool,
     pub show_privacy: bool,
     pub last_activity: Instant,
+    /// When Mimi minimized itself after opening a login's website: that minimize does not lock.
+    pub quiet_minimize: Option<Instant>,
+    /// The window is minimized, and Mimi did it (so it stays unlocked until restored).
+    pub minimized_quietly: bool,
+    /// An autofill question brought Mimi forward from behind the browser: step back when it is answered.
+    pub autofill_step_back: bool,
     /// The secret whose copy button was pressed, and when.
     pub copied: Option<(String, Instant)>,
     /// Pages written for printing, to be deleted.
@@ -345,6 +351,9 @@ impl MimiApp {
             show_terms: false,
             show_privacy: false,
             last_activity: Instant::now(),
+            quiet_minimize: None,
+            minimized_quietly: false,
+            autofill_step_back: false,
             copied: None,
             print_jobs: Vec::new(),
             shot: None,
@@ -591,6 +600,20 @@ impl MimiApp {
         }
     }
 
+    /// Opens a login's address (from `widgets::site_address`) in the browser and minimizes Mimi, so
+    /// that the browser is what the user sees. This minimize does not lock the vault; Mimi comes back
+    /// from the taskbar, or when autofill asks.
+    pub(crate) fn open_site(&mut self, ctx: &Context, address: String) {
+        ctx.open_url(egui::OpenUrl::new_tab(address));
+        self.minimize_quietly(ctx);
+    }
+
+    /// Minimizes the window without locking the vault (see `watch_activity`).
+    pub(crate) fn minimize_quietly(&mut self, ctx: &Context) {
+        self.quiet_minimize = Some(Instant::now());
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+    }
+
     /// Locks after a time without use, or when the window is minimized.
     fn watch_activity(&mut self, ctx: &Context) {
         let (active, minimized) = ctx.input(|i| {
@@ -605,13 +628,30 @@ impl MimiApp {
         if active {
             self.last_activity = Instant::now();
         }
+        if !self.is_unlocked() {
+            self.minimized_quietly = false;
+            self.quiet_minimize = None;
+        }
         // A job has the vault: this is looked at again when it gives it back.
         if !self.is_unlocked() || self.job.is_some() {
             return;
         }
         if minimized {
-            self.lock();
-            return;
+            // Minimizing locks, except when Mimi did it to get out of the browser's way. The idle
+            // timer below still applies then.
+            let ours = self.minimized_quietly
+                || self
+                    .quiet_minimize
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+            if !ours {
+                self.lock();
+                return;
+            }
+            self.minimized_quietly = true;
+            self.quiet_minimize = None;
+        } else if self.minimized_quietly {
+            self.minimized_quietly = false;
+            self.last_activity = Instant::now();
         }
         let minutes = self.config.idle_lock_minutes();
         if minutes > 0 {
@@ -960,6 +1000,23 @@ mod tests {
         let ctx = Context::default();
         let mut app = unlocked("minimize", &ctx);
         hidden(&mut app, &ctx, &window(false, true));
+        assert!(app.is_unlocked());
+        hidden(&mut app, &ctx, &window(true, false));
+        assert!(!app.is_unlocked());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn a_minimize_made_by_opening_a_website_does_not_lock_until_restored() {
+        let ctx = Context::default();
+        let mut app = unlocked("quiet-minimize", &ctx);
+        app.open_site(&ctx, "https://example.com".to_owned());
+        hidden(&mut app, &ctx, &window(true, false));
+        assert!(app.is_unlocked());
+        hidden(&mut app, &ctx, &window(true, false));
+        assert!(app.is_unlocked());
+        // Back from the taskbar; a later minimize by the user locks as usual.
+        hidden(&mut app, &ctx, &window(false, false));
         assert!(app.is_unlocked());
         hidden(&mut app, &ctx, &window(true, false));
         assert!(!app.is_unlocked());

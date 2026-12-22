@@ -7,7 +7,7 @@ use mimi_core::secret::{Kind, Secret, keys};
 
 use crate::app::{ExportFlow, MimiApp, Tab};
 use crate::style::palette;
-use crate::widgets::{icon_button, note};
+use crate::widgets::{icon_button, note, site_address};
 
 /// Amber, for a key about to expire.
 const SOON: Color32 = Color32::from_rgb(0xfb, 0xbf, 0x24);
@@ -22,6 +22,7 @@ enum Act {
     Edit(String),
     Delete(String, String),
     Copy(String, String),
+    Open(String),
 }
 
 /// The words for the things in a tab.
@@ -295,6 +296,7 @@ impl MimiApp {
             }
             Act::Edit(id) => self.open_edit(&id),
             Act::Delete(id, name) => self.delete = Some(crate::app::DeleteTarget::One { id, name }),
+            Act::Open(address) => self.open_site(ctx, address),
             Act::Copy(id, text) => {
                 self.copy_to_clipboard(ctx, text);
                 self.copied = Some((id, std::time::Instant::now()));
@@ -416,6 +418,16 @@ fn row(
                         Kind::ApiKey => (secret.text(keys::KEY), "Copy API key"),
                         _ => ("", ""),
                     };
+                    if secret.kind == Kind::Login
+                        && let Some(address) = site_address(secret.text(keys::URL))
+                    {
+                        let open =
+                            icon_button(ui, icon::ARROW_SQUARE_OUT, "Open the website", true);
+                        over_a_control |= open.hovered();
+                        if open.clicked() {
+                            acts.push(Act::Open(address));
+                        }
+                    }
                     if !label.is_empty() {
                         let just_copied = copied.is_some_and(|(id, _)| id == &secret.id);
                         let (glyph, tip) = if just_copied {

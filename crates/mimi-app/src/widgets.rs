@@ -121,3 +121,65 @@ pub(crate) fn strength_text(ui: &mut Ui, strength: &Strength) {
             .color(color),
     );
 }
+
+/// The address to open in the browser for a login's saved URL: `https` and `http` addresses as they
+/// are, and a bare `example.com/login` as `https`. Nothing else is opened (no `file:`, `javascript:`
+/// or program addresses), and nothing with spaces or control characters.
+pub(crate) fn site_address(saved: &str) -> Option<String> {
+    let saved = saved.trim();
+    if saved.is_empty() || saved.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let (scheme, rest) = match saved.split_once("://") {
+        Some((s, r)) if s.eq_ignore_ascii_case("https") || s.eq_ignore_ascii_case("http") => {
+            (s.to_ascii_lowercase(), r)
+        }
+        Some(_) => return None,
+        None => ("https".to_owned(), saved),
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let ok = !host.is_empty()
+        && !host.contains('@')
+        && host.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'[' | b']'));
+    ok.then(|| format!("{scheme}://{rest}"))
+}
+
+#[cfg(test)]
+mod site_address_tests {
+    use super::site_address;
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        for (saved, want) in [
+            ("https://500px.com", "https://500px.com"),
+            (
+                "  http://www.500px.com/login?x=1 ",
+                "http://www.500px.com/login?x=1",
+            ),
+            ("example.com/login", "https://example.com/login"),
+            ("HTTPS://Example.com", "https://Example.com"),
+            ("http://localhost:8765/a", "http://localhost:8765/a"),
+        ] {
+            assert_eq!(site_address(saved).as_deref(), Some(want), "{saved}");
+        }
+        for saved in [
+            "",
+            "   ",
+            "file:///C:/Windows/System32/calc.exe",
+            "javascript://example.com/%0aalert(1)",
+            "ms-msdt://example.com",
+            "C:\\Windows\\notepad.exe",
+            "https://user@evil.example",
+            "https://exa mple.com",
+            "https://",
+            "https:///x",
+            "\\\\server\\share",
+            "-flag",
+        ] {
+            assert_eq!(site_address(saved), None, "{saved:?}");
+        }
+    }
+}

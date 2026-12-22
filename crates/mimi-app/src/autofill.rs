@@ -410,10 +410,20 @@ impl MimiApp {
                         deadline: Instant::now() + DECIDE_TIME,
                         reply: ask.reply,
                     });
-                    // Without this, the dialog could wait behind the browser.
+                    // Without this, the dialog could wait behind the browser. A minimized window
+                    // cannot take the focus: restore it first. If Mimi was out of the way, it steps
+                    // back again once the question is answered.
+                    self.autofill_step_back = ctx.input(|i| i.viewport().focused) != Some(true);
+                    ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                     ctx.request_repaint();
                 }
+            }
+        }
+        if self.autofill_step_back && self.autofill_prompt.is_none() {
+            self.autofill_step_back = false;
+            if self.is_unlocked() {
+                self.minimize_quietly(ctx);
             }
         }
         // The window that shows the pairing code counts the time down.
@@ -760,6 +770,22 @@ mod tests {
             _ => panic!("the confirmed login"),
         }
         assert!(app.autofill_prompt.is_none());
+        let _ = std::fs::remove_dir_all(app.folder.path());
+    }
+
+    #[test]
+    fn mimi_steps_back_once_a_question_from_behind_the_browser_is_answered() {
+        let ctx = Context::default();
+        let mut app = unlocked_app("af-stepback", &ctx);
+        let _answered = find(&mut app, "https://bank.example");
+        app.poll_autofill(&ctx);
+        // The window was not in front (a default context has no focus), so it steps back after.
+        assert!(app.autofill_step_back);
+        assert!(app.quiet_minimize.is_none());
+        app.give_autofill_login();
+        app.poll_autofill(&ctx);
+        assert!(!app.autofill_step_back);
+        assert!(app.quiet_minimize.is_some(), "minimized without locking");
         let _ = std::fs::remove_dir_all(app.folder.path());
     }
 

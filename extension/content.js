@@ -34,13 +34,24 @@
   const userBefore = (pw) =>
     [...scopeOf(pw).querySelectorAll("input")].filter((el) => isText(el) && visible(el) && follows(el, pw)).pop() || null;
 
+  // A field that is plainly for a user name or an email address, for sites that ask for it on a page
+  // of its own and for the password on the next (the page has no password field yet).
+  const looksLikeUserName = (el) => {
+    if (el.type === "email") return true;
+    if (/\b(username|email)\b/i.test(el.autocomplete || "")) return true;
+    return /user|login|e-?mail|account/i.test(`${el.name} ${el.id}`) && !/search|first|last|nick|display/i.test(`${el.name} ${el.id}`);
+  };
+
   // The login a focused field belongs to ({ pw, user }), or null if it is not a login field.
+  // `pw` is null on a page that asks for the user name alone.
   function loginFor(el) {
     if (!isInput(el) || !visible(el)) return null;
     if (isPassword(el)) return { pw: el, user: userBefore(el) };
-    if (!isText(el)) return null;
+    if (!isText(el) && el.type !== "email") return null;
     const pw = [...scopeOf(el).querySelectorAll("input[type=password]")].find((p) => visible(p) && follows(el, p));
-    return pw && userBefore(pw) === el ? { pw, user: el } : null;
+    if (pw) return userBefore(pw) === el ? { pw, user: el } : null;
+    const anyPassword = [...document.querySelectorAll("input[type=password]")].some(visible);
+    return !anyPassword && looksLikeUserName(el) ? { pw: null, user: el } : null;
   }
 
   // Sites built on frameworks watch the value through its setter and the events, so use both.
@@ -155,8 +166,14 @@
     const login = location.origin === answer.origin ? loginFor(target) : null;
     if (!login) return say("The page changed; nothing was filled.");
     if (login.user) setValue(login.user, answer.username);
-    setValue(login.pw, answer.password);
-    say(login.user ? "Filled." : "Filled the password; found no username field.");
+    if (login.pw) setValue(login.pw, answer.password);
+    say(
+      !login.pw
+        ? "Filled the user name."
+        : login.user
+          ? "Filled."
+          : "Filled the password; found no username field.",
+    );
   });
 
   document.documentElement.append(host);
