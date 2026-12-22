@@ -103,8 +103,12 @@ Built and working end to end (Chrome, unpacked extension):
    `mimi-host.exe` ships beside `mimi.exe` in the installer and the portable zip.
 
 Still to do: guide and security-note review, Edge and Firefox, the Chrome Web Store (then the extension's ID
-in `EXTENSION_IDS` changes), uninstall cleanup of the `HKCU` value (it is left if Mimi is removed while
-autofill is on), and the open questions below.
+in `EXTENSION_IDS` changes), and the open questions below.
+
+Uninstall: the MSI removes Chrome's `HKCU` value for the person who uninstalls (`RemoveRegistryKey` in
+`installer/mimi.wxs`). An update removes it too, and Mimi writes it again the next time it starts with autofill
+on. The manifest file stays in Mimi's data folder, with the rest of the user's files. Another Windows user's
+value is not reachable by the installer and stays until that user turns autofill off or on again.
 
 ## Trying it
 
