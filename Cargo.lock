@@ -2823,6 +2823,7 @@ version = "2.2.0"
 dependencies = [
  "interprocess",
  "mimi-core",
+ "zeroize",
 ]
 
 [[package]]

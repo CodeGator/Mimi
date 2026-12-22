@@ -1,12 +1,13 @@
 //! The pipe the browser extension's helper (`mimi-host`) talks to. See `docs/autofill.md`.
 //!
-//! Step 1, a prototype: it starts only with `--autofill-prototype`, only answers `ping`, and sends
-//! nothing secret. The pipe is open to this Windows user alone.
+//! A prototype (steps 1 and 2): it starts only with `--autofill-prototype`, and `find` answers with a
+//! made-up login, never one from the vault. The pipe is open to this Windows user alone.
 
 use std::io::{BufReader, Write};
 
 use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName, prelude::*};
-use mimi_core::autofill::{Key, answer, key_dir, pipe_name, read_line};
+use mimi_core::autofill::{Key, Login, answer, key_dir, pipe_name, read_line};
+use zeroize::Zeroizing;
 
 /// Connections handled at once; more are dropped.
 const MAX_CONNECTIONS: usize = 4;
@@ -58,11 +59,20 @@ fn start_named(name: &str, key: Key) -> std::io::Result<()> {
     Ok(())
 }
 
+/// PROTOTYPE (step 2): a made-up login for any site. Step 3 replaces this with the vault, matching
+/// and the user's confirmation; nothing from a vault is ever given here.
+fn find(_origin: &str) -> Option<Login> {
+    Some(Login {
+        username: Zeroizing::new("mimi-test-user".into()),
+        password: Zeroizing::new("mimi-test-password".into()),
+    })
+}
+
 /// Answers the requests of one connection, a line each, until it ends.
 fn serve(stream: interprocess::local_socket::Stream, key: &Key) {
     let mut reader = BufReader::new(stream);
     while let Ok(Some(request)) = read_line(&mut reader) {
-        let mut reply = answer(&request, key);
+        let mut reply = answer(&request, key, &find);
         reply.push(b'\n');
         if reader.get_mut().write_all(&reply).is_err() || reader.get_mut().flush().is_err() {
             break;
@@ -97,7 +107,7 @@ mod tests {
         start_named(&name, Key::load(&dir).unwrap()).unwrap();
         let got = ask_verified(connect(&name), &key, br#"{"v":1,"id":"1","type":"ping"}"#).unwrap();
         assert!(
-            String::from_utf8(got)
+            String::from_utf8(got.to_vec())
                 .unwrap()
                 .contains("\"status\":\"ok\"")
         );

@@ -1,9 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Mimi (prototype)",
-  "version": "0.0.1",
-  "description": "Prototype: checks that Chrome can reach a running Mimi. Fills nothing.",
+  "version": "0.0.2",
+  "description": "Prototype: fills a made-up login from a running Mimi, when you click the button.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsyCYNYJ3YEbkQfhlT4v1NO60Ku+e7wSgmcdrmykwSG/jsQymlVpRTpjKCiKvPpcrVGotnnscOV0HeA/7duVHue7XFWXtz803X7s6Nbg5boZGalYINQk/V//IM6d0dp5Q7igVUw1CztPhoX9Hv0W/wNKp7YGGYyuLj0OxsvSLy7AX0/gFIuQTCkCS8fjZOYk0Xe7o1tcYyA7QMyTkH4zahKPPul34TMSolgbZj//ndtz1uU+YjrQEd/FnUsmLDByYivHM7hATqC+uwmRY0FFgZQ1KFQSIx8Nu1gVtZp7saCyFAao/BxHZ/1DyB1xDw6JxiQiSOeuATLNM56v2Ftq22QIDAQAB",
-  "permissions": ["nativeMessaging"],
-  "action": { "default_title": "Mimi", "default_popup": "popup.html" }
+  "permissions": [
+    "nativeMessaging",
+    "activeTab",
+    "scripting"
+  ],
+  "action": {
+    "default_title": "Mimi",
+    "default_popup": "popup.html"
+  }
 }

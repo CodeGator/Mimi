@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Mimi autofill test page</title>
+<style>body { font: 16px system-ui, sans-serif; margin: 2em; } label { display: block; margin: .6em 0; } input { font: inherit; }</style>
+<h1>Test sign-in</h1>
+<p>Click the Mimi button in the toolbar. This page sends nothing anywhere.</p>
+<form onsubmit="event.preventDefault(); document.getElementById('seen').textContent = 'The form was filled with: ' + this.user.value + ' / ' + '*'.repeat(this.pass.value.length);">
+  <label>User name <input name="user" type="text" autocomplete="off"></label>
+  <label>Password <input name="pass" type="password" autocomplete="off"></label>
+  <button>Sign in</button>
+</form>
+<p id="seen"></p>

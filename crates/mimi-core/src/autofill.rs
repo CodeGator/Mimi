@@ -5,8 +5,8 @@
 //! over a named pipe as one line of JSON, and gives Mimi's one-line answer back to the browser. This
 //! module holds the framing and the messages, so that both ends agree and both can be tested.
 //!
-//! Step 1 of the design (`docs/autofill.md`): the messages are `ping` and `hello`, and nothing
-//! secret is sent.
+//! Steps 1 and 2 of the design (`docs/autofill.md`): the messages are `ping`, `hello` and `find`. In
+//! this prototype `find` is answered with a made-up login, never one from a vault.
 //!
 //! Pipe names are shared by the whole computer, and anyone can list them, so another program could
 //! make Mimi's pipe first and answer the helper itself. Mimi therefore keeps a random key in a file
@@ -225,7 +225,11 @@ pub fn read_line(r: &mut impl BufRead) -> io::Result<Option<Vec<u8>>> {
 /// This is the helper's side. The request is not sent to a server that cannot prove it is Mimi, so
 /// a program that made the pipe first learns nothing. `None` if the proof fails or anything else
 /// goes wrong.
-pub fn ask_verified<S: Read + Write>(stream: S, key: &Key, request: &[u8]) -> Option<Vec<u8>> {
+pub fn ask_verified<S: Read + Write>(
+    stream: S,
+    key: &Key,
+    request: &[u8],
+) -> Option<Zeroizing<Vec<u8>>> {
     let mut stream = io::BufReader::new(stream);
     let (text, nonce) = new_nonce();
     send_line(stream.get_mut(), &hello_request(&text))?;
@@ -234,7 +238,7 @@ pub fn ask_verified<S: Read + Write>(stream: S, key: &Key, request: &[u8]) -> Op
         return None;
     }
     send_line(stream.get_mut(), request)?;
-    read_line(&mut stream).ok()?
+    read_line(&mut stream).ok()?.map(Zeroizing::new)
 }
 
 /// Sends one line, taking out any line breaks the message holds.
@@ -260,6 +264,41 @@ struct Request {
     kind: String,
     /// For `hello`: the helper's nonce, in hex.
     nonce: Option<String>,
+    /// For `find`: the origin of the page, such as `https://example.com`.
+    origin: Option<String>,
+}
+
+/// A login to give the browser.
+pub struct Login {
+    /// The user name.
+    pub username: Zeroizing<String>,
+    /// The password.
+    pub password: Zeroizing<String>,
+}
+
+/// Whether `origin` is one a login may be asked for: `https://host[:port]`, or `http://localhost` (or
+/// `127.0.0.1`) while developing. Only the origin: no path, user name or query, so that nothing the
+/// page puts in an address can pass for a different site.
+pub fn valid_origin(origin: &str) -> bool {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && !host.starts_with(['.', '-'])
+        && !host.ends_with(['.', '-'])
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    let port_ok =
+        port.is_none_or(|p| !p.is_empty() && p.len() <= 5 && p.bytes().all(|b| b.is_ascii_digit()));
+    let local = matches!(host, "localhost" | "127.0.0.1");
+    host_ok && port_ok && (scheme == "https" || (scheme == "http" && local))
 }
 
 /// What Mimi answers.
@@ -272,6 +311,10 @@ struct Answer<'a> {
     mimi: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     proof: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    username: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    password: Option<&'a str>,
 }
 
 impl<'a> Answer<'a> {
@@ -282,14 +325,23 @@ impl<'a> Answer<'a> {
             status,
             mimi: None,
             proof: None,
+            username: None,
+            password: None,
         }
     }
 }
 
-/// Mimi's answer to one request, as JSON. Never fails: a request that cannot be understood gets an
-/// `error` answer, which says nothing about why.
-pub fn answer(request: &[u8], key: &Key) -> Vec<u8> {
+/// Mimi's answer to one request, as JSON (which holds a password, so it is wiped when dropped).
+/// `find` is asked, with the origin, for the login to give; it is never asked for an origin that
+/// is not [`valid_origin`]. Never fails: a request that cannot be understood gets an `error`
+/// answer, which says nothing about why.
+pub fn answer(
+    request: &[u8],
+    key: &Key,
+    find: &dyn Fn(&str) -> Option<Login>,
+) -> Zeroizing<Vec<u8>> {
     let parsed: Option<Request> = serde_json::from_slice(request).ok();
+    let found: Option<Login>;
     let answer = match &parsed {
         Some(r) if r.v == 1 && r.id.len() <= 64 => match r.kind.as_str() {
             "ping" => Answer {
@@ -303,16 +355,39 @@ pub fn answer(request: &[u8], key: &Key) -> Vec<u8> {
                 },
                 _ => Answer::new("", "error"),
             },
+            "find" => match r.origin.as_deref().filter(|o| valid_origin(o)) {
+                None => Answer::new(&r.id, "error"),
+                Some(origin) => {
+                    found = find(origin);
+                    match &found {
+                        Some(login) => Answer {
+                            username: Some(login.username.as_str()),
+                            password: Some(login.password.as_str()),
+                            ..Answer::new(&r.id, "ok")
+                        },
+                        None => Answer::new(&r.id, "no_match"),
+                    }
+                }
+            },
             _ => Answer::new("", "error"),
         },
         _ => Answer::new("", "error"),
     };
-    serde_json::to_vec(&answer).unwrap_or_default()
+    // Room for the whole answer at once, so that the buffer is not grown by copying a password.
+    let mut out = Zeroizing::new(Vec::with_capacity(1024));
+    if serde_json::to_writer(&mut *out, &answer).is_err() {
+        out.clear();
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn no_login(_: &str) -> Option<Login> {
+        None
+    }
 
     #[test]
     fn frames_round_trip_and_end_cleanly() {
@@ -348,7 +423,10 @@ mod tests {
     #[test]
     fn ping_is_answered_and_nothing_else() {
         let key = Key::from_bytes([7; KEY_LEN]);
-        let ok = String::from_utf8(answer(br#"{"v":1,"id":"7","type":"ping"}"#, &key)).unwrap();
+        let ok = String::from_utf8(
+            answer(br#"{"v":1,"id":"7","type":"ping"}"#, &key, &no_login).to_vec(),
+        )
+        .unwrap();
         assert!(ok.contains("\"status\":\"ok\"") && ok.contains("\"id\":\"7\""));
         for bad in [
             &br#"{"v":2,"id":"7","type":"ping"}"#[..],
@@ -356,7 +434,7 @@ mod tests {
             b"not json",
             b"",
         ] {
-            let a = String::from_utf8(answer(bad, &key)).unwrap();
+            let a = String::from_utf8(answer(bad, &key, &no_login).to_vec()).unwrap();
             assert!(a.contains("\"status\":\"error\""), "{a}");
         }
     }
@@ -367,9 +445,9 @@ mod tests {
         let impostor = Key::from_bytes([2; KEY_LEN]);
         let (text, nonce) = new_nonce();
         let ask = hello_request(&text);
-        let right = proof_in(&answer(&ask, &real)).unwrap();
+        let right = proof_in(&answer(&ask, &real, &no_login)).unwrap();
         assert!(real.accepts(&nonce, &right));
-        let wrong = proof_in(&answer(&ask, &impostor)).unwrap();
+        let wrong = proof_in(&answer(&ask, &impostor, &no_login)).unwrap();
         assert!(!real.accepts(&nonce, &wrong), "another key is refused");
         // A proof for one nonce does not do for another, so an old answer cannot be replayed.
         let (_, other) = new_nonce();
@@ -381,7 +459,7 @@ mod tests {
         assert!(!real.accepts(&nonce, b""));
         // A malformed nonce is an error, not a proof.
         let bad = br#"{"v":1,"id":"h","type":"hello","nonce":"abcd"}"#;
-        assert!(proof_in(&answer(bad, &real)).is_none());
+        assert!(proof_in(&answer(bad, &real, &no_login)).is_none());
     }
 
     #[test]
@@ -459,6 +537,89 @@ mod tests {
         assert!(
             !seen.contains("secret.example"),
             "the request was never sent"
+        );
+    }
+
+    #[test]
+    fn only_plain_origins_are_valid() {
+        for good in [
+            "https://example.com",
+            "https://a-b.example.co.uk:8443",
+            "http://localhost:8765",
+            "http://127.0.0.1",
+        ] {
+            assert!(valid_origin(good), "{good}");
+        }
+        for bad in [
+            "http://example.com",
+            "https://example.com/",
+            "https://example.com/login",
+            "https://user@example.com",
+            "https://example.com?x=1",
+            "https://example.com#a",
+            "https://exa mple.com",
+            "https://example.com:",
+            "https://example.com:99999x",
+            "https://.example.com",
+            "https://example..com",
+            "https://",
+            "javascript://localhost",
+            "file://localhost",
+            "example.com",
+            "",
+        ] {
+            assert!(!valid_origin(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn find_gives_a_login_only_for_a_valid_origin() {
+        let key = Key::from_bytes([3; KEY_LEN]);
+        let asked = std::cell::RefCell::new(Vec::new());
+        let find = |origin: &str| {
+            asked.borrow_mut().push(origin.to_owned());
+            Some(Login {
+                username: Zeroizing::new("u".into()),
+                password: Zeroizing::new("p".into()),
+            })
+        };
+        let ok = answer(
+            br#"{"v":1,"id":"1","type":"find","origin":"https://a.example"}"#,
+            &key,
+            &find,
+        );
+        let ok = String::from_utf8(ok.to_vec()).unwrap();
+        assert!(ok.contains("\"status\":\"ok\"") && ok.contains("\"password\":\"p\""));
+        let bad = answer(
+            br#"{"v":1,"id":"2","type":"find","origin":"https://a.example/x"}"#,
+            &key,
+            &find,
+        );
+        assert!(
+            String::from_utf8(bad.to_vec())
+                .unwrap()
+                .contains("\"error\"")
+        );
+        let none = answer(br#"{"v":1,"id":"3","type":"find"}"#, &key, &find);
+        assert!(
+            String::from_utf8(none.to_vec())
+                .unwrap()
+                .contains("\"error\"")
+        );
+        assert_eq!(
+            *asked.borrow(),
+            ["https://a.example"],
+            "the finder saw the valid one only"
+        );
+        let nothing = answer(
+            br#"{"v":1,"id":"4","type":"find","origin":"https://b.example"}"#,
+            &key,
+            &no_login,
+        );
+        assert!(
+            String::from_utf8(nothing.to_vec())
+                .unwrap()
+                .contains("no_match")
         );
     }
 }

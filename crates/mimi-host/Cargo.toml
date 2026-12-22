@@ -16,3 +16,4 @@ workspace = true
 [dependencies]
 mimi-core = { path = "../mimi-core" }
 interprocess = "2"
+zeroize = "1"

@@ -12,7 +12,7 @@ use mimi_core::autofill::{Key, ask_verified, key_dir, pipe_name, read_frame, wri
 const UNAVAILABLE: &[u8] = br#"{"v":1,"id":"","status":"unavailable"}"#;
 
 /// Asks Mimi one question, over a connection of its own, once Mimi has proved who it is.
-fn ask(request: &[u8]) -> Option<Vec<u8>> {
+fn ask(request: &[u8]) -> Option<zeroize::Zeroizing<Vec<u8>>> {
     let key = Key::load(&key_dir()?)?;
     let name = pipe_name().to_ns_name::<GenericNamespaced>().ok()?;
     ask_verified(Stream::connect(name).ok()?, &key, request)
@@ -23,7 +23,7 @@ fn main() {
     let mut output = std::io::stdout().lock();
     while let Ok(Some(request)) = read_frame(&mut input) {
         let answer = ask(&request);
-        let body = answer.as_deref().unwrap_or(UNAVAILABLE);
+        let body: &[u8] = answer.as_deref().map_or(UNAVAILABLE, Vec::as_slice);
         if write_frame(&mut output, body).is_err() {
             break;
         }
