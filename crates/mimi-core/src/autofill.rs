@@ -341,20 +341,30 @@ fn scheme_and_host(address: &str) -> Option<(&'static str, String)> {
     ok.then_some((scheme, host))
 }
 
-/// Whether a saved login's address is for the page at `origin`: the same host, exactly. A
-/// subdomain, a parent domain or a lookalike is a different site. `http` counts only for
-/// `localhost` and `127.0.0.1`, where the page is `http` too. (No public-suffix list yet.)
+/// A host without a leading `www.` (when something with a dot is left), so `www.example.com` and
+/// `example.com` count as one site.
+fn without_www(host: &str) -> &str {
+    match host.strip_prefix("www.") {
+        Some(rest) if rest.contains('.') => rest,
+        _ => host,
+    }
+}
+
+/// Whether a saved login's address is for the page at `origin`: the same host, apart from a leading
+/// `www.`. Any other subdomain, a parent domain or a lookalike is a different site. The scheme of the
+/// saved address is not compared (an old `http://` address still fits the site's `https` page); the
+/// page itself must be `https`, or `http` on `localhost` / `127.0.0.1` (see [`valid_origin`]). (No
+/// public-suffix list.)
 pub fn login_matches(origin: &str, login_url: &str) -> bool {
     if !valid_origin(origin) {
         return false;
     }
-    let (Some((scheme, host)), Some((login_scheme, login_host))) =
+    let (Some((_, host)), Some((_, login_host))) =
         (scheme_and_host(origin), scheme_and_host(login_url))
     else {
         return false;
     };
-    let local = matches!(host.as_str(), "localhost" | "127.0.0.1");
-    host == login_host && (scheme == login_scheme || (local && login_scheme == "https"))
+    without_www(&host) == without_www(&login_host)
 }
 
 /// Whether `origin` is one a login may be asked for: `https://host[:port]`, or `http://localhost` (or
@@ -784,20 +794,30 @@ mod tests {
             ("https://example.com", " https://example.com. "),
             ("http://localhost:8765", "http://localhost:8765/login"),
             ("http://localhost:8765", "localhost"),
+            ("https://example.com", "http://example.com"),
+            ("https://500px.com", "http://www.500px.com"),
+            ("https://example.com", "https://www.example.com"),
+            ("https://www.example.com", "https://example.com"),
+            ("https://www.example.com", "example.com/login"),
         ];
         for (origin, url) in yes {
             assert!(login_matches(origin, url), "{origin} vs {url}");
         }
         let no = [
-            ("https://example.com", "https://www.example.com"),
-            ("https://www.example.com", "https://example.com"),
+            ("https://example.com", "https://login.example.com"),
+            ("https://login.example.com", "https://example.com"),
+            ("https://www.example.com", "https://login.example.com"),
+            (
+                "https://www.example.com",
+                "https://www.example.com.evil.example",
+            ),
+            ("https://www.com", "https://com"),
             ("https://example.com", "https://example.com.evil.example"),
             ("https://example.com", "https://evil.example/example.com"),
             ("https://example.com", "https://evil.example?x=example.com"),
             ("https://example.com", "https://example.com@evil.example"),
             ("https://example.com", "https://exampIe.com"),
             ("https://example.com", "https://example.co"),
-            ("https://example.com", "http://example.com"),
             ("https://example.com", "ftp://example.com"),
             ("https://example.com", ""),
             ("https://example.com", "https://"),

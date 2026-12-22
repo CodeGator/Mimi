@@ -3,7 +3,7 @@
 //! The browser extension's helper (`mimi-host`) connects to a pipe that only this user can open
 //! and proves that the server is Mimi (see `mimi_core::autofill`). A `find` request comes here, to
 //! the window, and is answered only for a browser that was paired, and only after the vault is
-//! unlocked, a login matches the site exactly, and the user has pressed Fill in a dialog for that
+//! unlocked, a login matches the site's host, and the user has pressed Fill in a dialog for that
 //! request. Pairing is by a code that Mimi shows (Options > Browser autofill).
 //!
 //! Autofill is off until it is turned on in Options. Turning it on opens the pipe and tells Chrome
@@ -720,7 +720,10 @@ mod tests {
         let ctx = Context::default();
         let mut app = unlocked_app("af-nomatch", &ctx);
         // The demo vault has a login for bank.example, not for its subdomain or a lookalike.
-        for origin in ["https://www.bank.example", "https://bank.example.evil.test"] {
+        for origin in [
+            "https://login.bank.example",
+            "https://bank.example.evil.test",
+        ] {
             let answered = find(&mut app, origin);
             app.poll_autofill(&ctx);
             assert!(

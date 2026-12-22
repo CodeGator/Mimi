@@ -96,7 +96,7 @@ document.getElementById("fill").addEventListener("click", async () => {
   if (answer.status === "locked") return say("Mimi is locked. Unlock it, then try again.");
   if (answer.status === "declined") return say("Not filled: you said no, or Mimi was not answered in time.");
   if (answer.status === "busy") return say("Mimi is already asking about another request.");
-  if (answer.status === "no_match") return say("Mimi has no login for this exact site.");
+  if (answer.status === "no_match") return say("Mimi has no login for this site.");
   if (answer.status !== "ok") return say("Mimi could not answer for this page.");
   const [result] = await chrome.scripting.executeScript({
     target: { tabId: tab.id },

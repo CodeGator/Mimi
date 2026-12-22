@@ -114,9 +114,10 @@ const GUIDE: &[Section] = &[
              can see where login fields are on https pages so it can show its button, which is why \
              the browser says it can read all sites; it reads no values and sends nothing until \
              you click.",
-            "A login is offered only for the exact site it was saved for: the same address, not \
-             a subdomain or a lookalike. Save the address you actually sign in at. Pages that are \
-             not https are refused (except on localhost).",
+            "A login is offered only for the site it was saved for: the same host name, with or \
+             without a leading www, and whether the saved address says http or https. Another \
+             subdomain or a lookalike does not match. Pages that are not https are refused \
+             (except on localhost).",
             "Revoke removes a paired browser. A program running as you could read what the \
              extension keeps, but it still could not get a login without your answer in Mimi.",
         ],

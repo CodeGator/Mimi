@@ -12,7 +12,7 @@
     locked: "Mimi is locked. Unlock it, then try again.",
     declined: "Not filled: you said no, or Mimi was not answered in time.",
     busy: "Mimi is already asking about another request.",
-    no_match: "Mimi has no login for this exact site.",
+    no_match: "Mimi has no login for this site.",
     unpaired: "This browser is not paired with Mimi. Use the Mimi button in the toolbar to pair it.",
     unavailable: "Mimi is not running with autofill on.",
     helper_missing: "Mimi's helper is not available.",

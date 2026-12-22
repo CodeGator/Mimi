@@ -37,10 +37,11 @@ Chrome page ── content script ── extension service worker ══ native 
 - The extension sends the page's **origin** (scheme, host, port) as the browser reports it, from the
   top-level frame the user clicked in. Mimi, not the extension, decides what matches.
 - Only `https` (and `http://localhost` / `127.0.0.1` for development). A login matches only when its saved
-  address has **exactly the same host** (case-insensitive, ignoring port and a trailing dot). A subdomain,
-  a parent domain and a lookalike (`paypa1.com`, `paypal.com.evil.example`) are different sites. This is
-  stricter than "same site" and needs no public-suffix list; a login saved for `www.example.com` does not
-  fill on `example.com`, so save the address people actually use. Relaxing it later is a decision.
+  address has **the same host** (case-insensitive, ignoring port, a trailing dot and a leading `www.`). The
+  scheme of the saved address is not compared, so an old `http://` address fits the site's `https` page. Any
+  other subdomain, a parent domain and a lookalike (`paypa1.com`, `paypal.com.evil.example`) are different
+  sites. This is stricter than "same site" and needs no public-suffix list. (Relaxed in 2.3.0 from exactly
+  the same host and scheme; matching any subdomain would be a further decision.)
 - No filling inside cross-origin iframes.
 - If several logins match, the user picks in Mimi.
 - A login with no URL never matches.
@@ -131,6 +132,6 @@ not touch Chrome's registration in such a run), and starts Mimi. `tools\autofill
   `SecurityDescriptor::deserialize` takes an SDDL text, so no `unsafe` is needed. Use `D:P(A;;GA;;;OW)`
   (owner only; the default pipe access also lets Everyone read). Still to confirm on a real run that a
   second user and a non-elevated process of another user are refused.
-- Matching is by exact host (no public-suffix list): `www.example.com` and `example.com` are different
-  sites, so a login saved for one does not fill the other. Revisit if that is a nuisance.
+- Matching is by host, apart from a leading `www.` (no public-suffix list): `login.example.com` and
+  `example.com` are different sites. Revisit if that is a nuisance.
 - The in-page button is not tried by hand yet (sites with the login in an iframe, or in a shadow root, are not seen).
