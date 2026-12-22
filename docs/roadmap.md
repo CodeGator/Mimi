@@ -54,8 +54,11 @@ No vault format change:
   `mimi-core` with fixtures.
 - [ ] Automatic encrypted backups (scheduled or on lock) with a retention count, and a "verify backup"
   button that opens a zip and checks it decrypts.
-- [ ] Configurable idle auto-lock timeout, and optionally lock when the Windows session locks. Belongs
-  in `MimiApp::background`.
+- [ ] Lock when the Windows session locks (Win+L, user switch), as an option under Inactivity. The idle
+  timeout and lock-on-minimize exist already. Detecting it needs two Win32 calls (register for session
+  change on a hidden window), which means `unsafe` code that is Windows-specific (behind
+  `cfg(windows)`, with a no-op elsewhere): proposed in one small crate (`mimi-winsession`), the only
+  place `unsafe` would be allowed. Needs the owner's agreement first; not agreed.
 - [ ] Search and organization: saved filters, favourites, sort options, keyboard shortcuts for copy
   username and copy password (check what the UI already has first).
 
