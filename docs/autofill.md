@@ -1,0 +1,95 @@
+# Design: browser autofill (Chrome first)
+
+Status: **agreed to explore, nothing built.** Written first so the threat model comes before the code.
+Nothing here changes the vault format.
+
+## Goal
+
+Click a field on a login page, confirm in Mimi, and the username and password for that site are filled.
+Mimi stays the only holder of the vault; the browser gets one login at a time, and only after the user
+says yes.
+
+## Parts
+
+```
+Chrome page ── content script ── extension service worker ══ native messaging ══ mimi-host ══ pipe ══ Mimi
+```
+
+1. **Extension** (Manifest V3, plain JavaScript, no build step, no third-party code). A content script finds
+   login forms and fills them; the service worker talks to the helper with `chrome.runtime.connectNative`.
+2. **`mimi-host`** (a second binary in this workspace, `crates/mimi-host`). Chrome starts it and speaks to it
+   on stdin/stdout (4-byte length, then JSON). It only relays to Mimi over the pipe. It holds no vault, no key
+   and no password beyond the message in transit, and it zeroizes what it handled.
+3. **Mimi** listens on a per-user named pipe (`interprocess` crate: a safe API, so the workspace keeps
+   `forbid(unsafe_code)`). It matches, asks the user, and answers.
+
+## Rules (CLAUDE.md allows this channel: the owner agreed)
+
+- A secret goes to the browser only when the user confirms **in the Mimi window** for that request. Fill is
+  never automatic, never on page load, never for a locked vault.
+- One login per answer. There is no list, search or "get all" in the protocol.
+- The browser never unlocks the vault. A locked vault answers `locked`; Mimi may come forward so the user can
+  unlock and retry.
+- Nothing is logged: no passwords, and no URLs in error text.
+
+## Matching (the anti-phishing part)
+
+- The extension sends the page's **origin** (scheme, host, port) as the browser reports it, from the
+  top-level frame the user clicked in. Mimi, not the extension, decides what matches.
+- Only `https` (and `http://localhost` for development). Mimi compares the login's `url` field by exact host,
+  or a subdomain of it, using the public-suffix list for "same site". A lookalike (`paypa1.com`,
+  `paypal.com.evil.example`) does not match.
+- No filling inside cross-origin iframes.
+- If several logins match, the user picks in Mimi.
+- A login with no URL never matches.
+
+## Pairing and who may ask
+
+- `mimi-host`'s manifest lists exactly one extension in `allowed_origins`, so Chrome refuses any other.
+- Chrome passes the caller's origin to the helper, but a local program can start `mimi-host` or open the pipe
+  itself. So the first request from a new client needs a **pairing**: Mimi shows a one-time code, the user
+  types it in the extension, and the pairing (a random client secret, stored by the extension and hashed in
+  `config.json`) is kept until the user revokes it in Options. Requests without it are refused.
+- The pipe is created with an access list for the current user only (SDDL `D:P(A;;GA;;;OW)`).
+- Same-user malware that can read the extension's storage could still ask, but a fill still needs the
+  confirmation in Mimi. That is the residual risk; the guide must say so.
+
+## Protocol (draft)
+
+Request (extension to Mimi): `{ "v": 1, "id": "<random>", "type": "find", "origin": "https://example.com" }`
+Answer: `{ "id": ..., "status": "ok", "username": "...", "password": "..." }`, or
+`status`: `locked`, `declined`, `no_match`, `not_paired`, `busy`, `error`.
+`pair`: `{ "type": "pair", "code": "123456" }`. Mimi allows one request in flight and a request every few
+seconds, and ends after a few wrong pairing codes, as the lockout does.
+
+## Mimi side
+
+- A pipe thread (like `instance.rs`'s) hands requests to `MimiApp`, which handles them in `background`.
+- A confirmation window: site, the login (name and username, never the password), Allow once or Decline.
+  Declined, or ignored for 30 seconds, answers `declined`.
+- Options: "Browser autofill" on/off (off by default), paired browsers and Revoke.
+- The password is zeroized after sending. Locking the vault or turning autofill off drops pending requests.
+
+## Install and registration
+
+- Chrome finds the helper through `HKCU\Software\Google\Chrome\NativeMessagingHosts\com.codegator.mimi`,
+  whose default value is the path of a manifest JSON beside `mimi-host.exe`. Written when the user turns
+  autofill on in Options (and removed when off), not by an installer, so the MSI needs no change at first.
+- For development the extension is loaded unpacked, with a `key` in its manifest so its ID is fixed.
+- Chrome Web Store publication, Edge and Firefox are later.
+
+## Prototype plan
+
+1. `mimi-host` relay and Mimi's pipe with a fake answer: prove Chrome to Mimi works on this machine.
+2. Extension: find a login form, ask, fill username and password (dispatching input events so sites notice).
+3. Matching, confirmation window, pairing, Options.
+4. Guide text and tests: matching rules (many lookalikes), protocol, pairing and lockout, pipe access.
+
+## Open
+
+- Pipe access (checked in `interprocess` 2.4.11, licence 0BSD OR Apache-2.0): its safe
+  `SecurityDescriptor::deserialize` takes an SDDL text, so no `unsafe` is needed. Use `D:P(A;;GA;;;OW)`
+  (owner only; the default pipe access also lets Everyone read). Still to confirm on a real run that a
+  second user and a non-elevated process of another user are refused.
+- Same-site test needs the public-suffix list: a small crate, or a bundled list.
+- Fill without a click on the field (a toolbar button) versus an in-page icon.

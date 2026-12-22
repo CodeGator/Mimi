@@ -21,7 +21,7 @@ code works). This file holds the rules that must never be missed, above all how 
 - **Mimi finds and migrates nothing.** Its own folder is `%APPDATA%\Mimi`; the data location is
   configurable. No code that looks for MimiDesktop's or any other app's folders.
 - **Secrets never leave the process unencrypted** except by the user's explicit action (copy,
-  export, print: the last two ask for the master password first, see `reauth.rs`). Never log them, put them in error text, or send them to a network. (The only network use is the
+  export, print: the last two ask for the master password first, see `reauth.rs`; and, once built, browser autofill: one login to the paired extension, only after the user confirms it in Mimi, see `docs/autofill.md`). Never log them, put them in error text, or send them to a network. (The only network use is the
   user-started update check and download, `updates.rs`: it sends nothing but the name "Mimi".)
   Passwords handled in code are `zeroize`d when done.
 - **No `unsafe`** (forbidden by the workspace lints). Keep `cargo clippy -- -D warnings` clean.
