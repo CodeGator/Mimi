@@ -14,7 +14,18 @@ The one place for features and future work. Being listed here does not mean it i
   - Unlock screen: "Recover with key" decrypts it, unlocks, and makes the user set a new password.
   - Mimi refreshes `recovery.enc` whenever the master password changes; a stale file (password
     changed in MimiDesktop) must fail with a clear message.
-  - Not in the backup zip (re-create after a restore on another PC).
+  - Not in the backup zip, and the key itself is never bundled with anything. A `recovery.enc`
+    inside the zip would be locked behind the very password that was forgotten, and a stale one
+    could mislead. After a restore, recovery is simply "not set up" until the user makes a new key.
+  - After a restore, Mimi shows a one-time message: "Recovery key not set up for this vault. Create
+    one?", with a button to the Options screen where the key is made. Options also says "Recovery
+    key: not set up" for any vault without one.
+  - The key is tied to one vault, but labelled so mix-ups are caught: it is written as
+    `ID-XXXX-XXXX-...`, where the ID is a few characters derived from the key (they reveal nothing
+    useful). `recovery.enc` stores the same ID and a random vault ID (in that file, not in the
+    vault, so the vault format is unchanged). Entering a key checks the ID first and says "This key
+    is for a different vault" instead of just failing. Printed or text output also shows the data
+    folder name and the date the key was made.
   - The key plus the file opens the vault, so the user has to store the key apart from the PC. Say
     plainly that losing both the password and the key still loses the vault.
   - Open: text only, or also print.
@@ -30,6 +41,8 @@ The one place for features and future work. Being listed here does not mean it i
   - Risks to state in the guide: the Hello PIN can then open the vault, and malware running as the
     user could probably show a matching prompt.
   - Open: which release (proposed 2.2.0, after 2.1.0).
+- [ ] Several vaults open at once (personal, work, church), with move and copy of secrets between them.
+  Design only, not scheduled: see [multi-vault.md](multi-vault.md).
 
 ## Ideas (brainstormed, not agreed)
 
