@@ -10,6 +10,18 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../Cargo.lock");
     licenses();
+    icon();
+}
+
+/// Puts the program's icon into mimi.exe (Windows only: the file name of `assets/mimi.rc`).
+fn icon() {
+    println!("cargo:rerun-if-changed=../../assets/mimi.rc");
+    println!("cargo:rerun-if-changed=../../assets/mimi.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
+        embed_resource::compile("../../assets/mimi.rc", embed_resource::NONE)
+            .manifest_required()
+            .expect("the icon could not be added to mimi.exe (is the Windows SDK installed?)");
+    }
 }
 
 // ----- the open-source components -----
