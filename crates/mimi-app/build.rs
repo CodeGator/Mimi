@@ -18,7 +18,17 @@ fn icon() {
     println!("cargo:rerun-if-changed=../../assets/mimi.rc");
     println!("cargo:rerun-if-changed=../../assets/mimi.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "windows") {
-        embed_resource::compile("../../assets/mimi.rc", embed_resource::NONE)
+        let var = |k: &str| std::env::var(k).unwrap_or_else(|_| "0".into());
+        let (major, minor, patch) = (
+            var("CARGO_PKG_VERSION_MAJOR"),
+            var("CARGO_PKG_VERSION_MINOR"),
+            var("CARGO_PKG_VERSION_PATCH"),
+        );
+        let macros = [
+            format!("VERSION_COMMA={major},{minor},{patch},0"),
+            format!("VERSION_TEXT=\"{major}.{minor}.{patch}\""),
+        ];
+        embed_resource::compile("../../assets/mimi.rc", macros)
             .manifest_required()
             .expect("the icon could not be added to mimi.exe (is the Windows SDK installed?)");
     }

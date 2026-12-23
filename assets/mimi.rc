@@ -1,3 +1,30 @@
 // Windows resources compiled into mimi.exe (crates/mimi-app/build.rs): its icon, so that Explorer,
-// the taskbar and the portable zip show the seal rather than a blank program icon.
+// the taskbar and the portable zip show the seal rather than a blank program icon, and its
+// version information, which gives the name shown beside that icon (Task Manager, the taskbar's
+// jump list and the "Open with" list use FileDescription; without it Windows shows "mimi").
+// VERSION_COMMA (1,2,3,0) and VERSION_TEXT ("1.2.3") are defined by build.rs.
 1 ICON "mimi.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_COMMA
+PRODUCTVERSION VERSION_COMMA
+FILEOS 0x4
+FILETYPE 0x1
+{
+    BLOCK "StringFileInfo"
+    {
+        BLOCK "040904B0"
+        {
+            VALUE "FileDescription", "Mimi"
+            VALUE "ProductName", "Mimi"
+            VALUE "InternalName", "Mimi"
+            VALUE "OriginalFilename", "mimi.exe"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "ProductVersion", VERSION_TEXT
+        }
+    }
+    BLOCK "VarFileInfo"
+    {
+        VALUE "Translation", 0x0409, 0x04B0
+    }
+}
