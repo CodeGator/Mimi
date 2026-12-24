@@ -662,7 +662,6 @@ mod tests {
             Err(Error::InvalidPassword)
         ));
         v.unlock("another fine passphrase").unwrap();
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -689,16 +688,32 @@ mod tests {
         assert!(check_new_master_password("a fine, longer passphrase").is_ok());
     }
 
-    fn temp_vault(name: &str) -> (PathBuf, Vault) {
+    /// A scratch folder that is deleted when it goes out of scope, even if the test fails.
+    struct Scratch(PathBuf);
+
+    impl std::ops::Deref for Scratch {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_vault(name: &str) -> (Scratch, Vault) {
         let dir = std::env::temp_dir().join(format!("mimi-test-{name}-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("vault.enc");
-        (dir, Vault::new(path))
+        (Scratch(dir), Vault::new(path))
     }
 
     #[test]
     fn create_reopen_edit_and_delete() {
-        let (dir, mut v) = temp_vault("basic");
+        let (_dir, mut v) = temp_vault("basic");
         assert_eq!(
             v.unlock("correct horse battery").unwrap(),
             Unlocked { created: true }
@@ -741,23 +756,21 @@ mod tests {
         v.delete_secret(&s.id).unwrap();
         assert!(v.secrets().unwrap().is_empty());
         assert!(matches!(v.delete_secret("nope"), Err(Error::NotFound)));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_short_password_makes_no_vault() {
-        let (dir, mut v) = temp_vault("short");
+        let (_dir, mut v) = temp_vault("short");
         assert!(matches!(
             v.unlock("short"),
             Err(Error::PasswordTooShort(12))
         ));
         assert!(!v.exists());
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn changing_the_password() {
-        let (dir, mut v) = temp_vault("change");
+        let (_dir, mut v) = temp_vault("change");
         v.unlock("first password 1").unwrap();
         v.create_secret(
             Kind::Note,
@@ -782,12 +795,11 @@ mod tests {
         assert!(v.unlock("first password 1").is_err());
         v.unlock("second password 2").unwrap();
         assert_eq!(v.secrets().unwrap().len(), 1);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_changed_header_is_refused() {
-        let (dir, mut v) = temp_vault("tamper");
+        let (_dir, mut v) = temp_vault("tamper");
         v.unlock("a good password!").unwrap();
         v.lock();
         let text = fs::read_to_string(v.path()).unwrap();
@@ -801,18 +813,16 @@ mod tests {
             v.unlock("a good password!"),
             Err(Error::InvalidPassword)
         ));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_newer_vault_is_not_opened() {
-        let (dir, mut v) = temp_vault("newer");
+        let (_dir, mut v) = temp_vault("newer");
         fs::write(v.path(), r#"{"version":3,"salt":"AA==","data":"AA=="}"#).unwrap();
         assert!(matches!(
             v.unlock("whatever password"),
             Err(Error::NewerVersion)
         ));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -835,12 +845,11 @@ mod tests {
         v.lock();
         v.unlock("legacy password").unwrap();
         assert_eq!(v.secrets().unwrap().len(), 1);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_file_is_checked_without_its_password() {
-        let (dir, mut v) = temp_vault("check");
+        let (_dir, mut v) = temp_vault("check");
         v.unlock("a fine, longer passphrase").unwrap();
         v.create_secret(Kind::Note, "one", &Fields::default())
             .unwrap();
@@ -898,12 +907,11 @@ mod tests {
             wrong(&|h| h["version"] = json!(0)),
             Err(Error::InvalidFormat)
         ));
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_failed_upgrade_leaves_the_vault_locked_and_unlocks_later() {
-        let (dir, mut v) = temp_vault("failed-upgrade");
+        let (_dir, mut v) = temp_vault("failed-upgrade");
         let salt = crypto::generate_salt();
         let key = crypto::derive_key("legacy password", &salt, Kdf::Pbkdf2).unwrap();
         let payload = r#"{"secrets":[{"id":"1","name":"Old","type":"password","password":"p"}]}"#;
@@ -929,17 +937,15 @@ mod tests {
         v.unlock("legacy password").unwrap();
         assert!(v.is_unlocked());
         assert_eq!(v.file_info().unwrap().version, 2);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_new_vault_that_cannot_be_saved_is_not_left_open() {
-        let (dir, mut v) = temp_vault("failed-create");
+        let (_dir, mut v) = temp_vault("failed-create");
         fs::create_dir(atomic::temp_path(v.path())).unwrap();
         assert!(v.unlock("a fine, longer passphrase").is_err());
         assert!(!v.is_unlocked());
         assert!(!v.exists(), "no vault file was made");
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// Makes the next save fail: a folder is where its temporary file goes.
@@ -951,7 +957,7 @@ mod tests {
 
     #[test]
     fn a_save_that_fails_leaves_the_file_and_what_is_shown_as_they_were() {
-        let (dir, mut v) = temp_vault("failed-save");
+        let (_dir, mut v) = temp_vault("failed-save");
         v.unlock("a fine, longer passphrase").unwrap();
         let kept = v
             .create_secret(Kind::Note, "kept", &Fields::default())
@@ -995,12 +1001,11 @@ mod tests {
             .map(|s| s.name.as_str())
             .collect();
         assert_eq!(names, ["kept", "later"]);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_password_change_that_cannot_be_saved_does_not_change_the_password() {
-        let (dir, mut v) = temp_vault("failed-rekey");
+        let (_dir, mut v) = temp_vault("failed-rekey");
         v.unlock("a fine, longer passphrase").unwrap();
         let blocker = block_saving(&v);
         assert!(
@@ -1018,6 +1023,5 @@ mod tests {
         ));
         v.unlock("a fine, longer passphrase").unwrap();
         assert_eq!(v.secrets().unwrap().len(), 1);
-        fs::remove_dir_all(dir).unwrap();
     }
 }

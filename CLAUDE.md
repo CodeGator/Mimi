@@ -75,7 +75,8 @@ is published and the next branch exists (an unpublished draft is not a release).
    signature, so sign again after any rebuild.
    Then **check the draft's assets and checksums** (`Mimi-<version>-x64.msi`, the portable zip and
    `SHA256SUMS.txt`): download them into a new, empty folder under `target/` and run
-   `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded. Installed copies update
+   `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded; delete that folder once
+   the check has passed. Installed copies update
    themselves from these (`updates.rs`): the tag must be `v<version>` and the installer's name and
    its line in `SHA256SUMS.txt` must keep this form.
 5. **Publish it:** `gh release edit v<version> --draft=false --latest`. Check the tag

@@ -808,6 +808,7 @@ mod tests {
         );
 
         app.unlock.password = String::new();
+        let _ = std::fs::remove_dir_all(app.folder.path());
         let mut app = unlocked_app("af-late", &ctx);
         let answered = find(&mut app, "https://bank.example");
         app.poll_autofill(&ctx);
