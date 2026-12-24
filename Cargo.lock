@@ -2783,7 +2783,7 @@ dependencies = [
 
 [[package]]
 name = "mimi-app"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "arboard",
  "eframe",
@@ -2812,7 +2812,7 @@ dependencies = [
 
 [[package]]
 name = "mimi-core"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "aes-gcm",
  "base64",
@@ -2835,7 +2835,7 @@ dependencies = [
 
 [[package]]
 name = "mimi-host"
-version = "2.4.0"
+version = "2.5.0"
 dependencies = [
  "interprocess",
  "mimi-core",
