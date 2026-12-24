@@ -1,8 +1,8 @@
 //! Help > Check for updates: asks GitHub for the latest published release. An installed Mimi
 //! offers to update itself; any other copy offers the release's download page. GitHub is asked
 //! only when the user chooses the item, nothing about the user or the vault is sent, and nothing
-//! is downloaded or installed until the user says so. Releases are not signed: the checksum
-//! guards the download, not the release (see docs/development.md).
+//! is downloaded or installed until the user says so. The checksum file is signed with the
+//! maintainer's minisign key, which this program has built in (see docs/development.md).
 
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};

@@ -49,7 +49,8 @@ cargo test --workspace
 ## "Release to GitHub"
 
 Means every step below, in order, **without stopping to ask in between**, and without asking for
-the next version number. Stop only if a step fails, and say which. A release is not done until it
+the next version number. The one planned stop is the signing in step 4: only the owner can type the
+key's passphrase. Otherwise stop only if a step fails, and say which. A release is not done until it
 is published and the next branch exists (an unpublished draft is not a release). The steps:
 
 1. **Check.** The tree is clean but for what is meant to go. `cargo fmt --all --check`,
@@ -64,7 +65,15 @@ is published and the next branch exists (an unpublished draft is not a release).
 3. **Wait for both workflows** (`gh run list`, `gh run watch <id>`): the **Release** build and the
    separate **Check** workflow on `main` (which includes `cargo deny`). A dependency job can fail
    on a withdrawn crate or a new advisory while the release build passes, so look at both.
-4. **Check the draft's assets and checksums** (`Mimi-<version>-x64.msi`, the portable zip and
+4. **Signing stop.** Updates are installed only if `SHA256SUMS.txt` carries a valid minisign
+   signature (`docs/development.md`). Ask the owner to run `./tools/sign-release.ps1` in a terminal
+   at the repo root (minisign on PATH: `$env:Path += ";$env:LOCALAPPDATA\Microsoft\WinGet\Packages\jedisct1.minisign_Microsoft.Winget.Source_8wekyb3d8bbwe\minisign-win64\x86_64"`).
+   It checks the draft's files, asks for the passphrase, signs, verifies against the key in the
+   repo and uploads `SHA256SUMS.txt.minisig`. Never ask for the passphrase, never put the key in CI
+   or the repo. Wait until the owner says it is done, then confirm `gh release view v<version>
+   --json assets` lists `SHA256SUMS.txt.minisig`. Re-running the workflow on a draft deletes the
+   signature, so sign again after any rebuild.
+   Then **check the draft's assets and checksums** (`Mimi-<version>-x64.msi`, the portable zip and
    `SHA256SUMS.txt`): download them into a new, empty folder under `target/` and run
    `sha256sum -c SHA256SUMS.txt` there. Don't run what was downloaded. Installed copies update
    themselves from these (`updates.rs`): the tag must be `v<version>` and the installer's name and

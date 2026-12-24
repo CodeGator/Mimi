@@ -30,6 +30,7 @@ uuid = { version = "1", features = ["v4"] }
 arboard = { version = "3", default-features = false }
 ureq = "3"
 sha2 = "0.11"
+minisign-verify.workspace = true
 
 [dev-dependencies]
 proptest = "1.12.0"

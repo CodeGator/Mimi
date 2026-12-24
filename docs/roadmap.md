@@ -84,5 +84,5 @@ Housekeeping:
 
 - [ ] Try the first real update end to end (needs a published release with the MSI and
   `SHA256SUMS.txt`).
-- [ ] Code-sign the MSI to avoid SmartScreen warnings.
+- [ ] Authenticode-sign the MSI to avoid SmartScreen warnings.
 - [ ] Accessibility pass (screen-reader support in egui is limited; research first).

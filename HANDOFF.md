@@ -64,8 +64,9 @@ Current version branch: `2.4.0` (unreleased). Releases follow "Release to GitHub
   `cargo test -p mimi-app -- --ignored print_window` (the ignored clipboard test replaces the
   clipboard). `deny.toml` excepts four MPL-2.0 crates that only wry's Android-only dependency pulls in.
 - Updates (Help > Check for updates, ported from Dunbrec): only on request, nothing sent but the name
-  "Mimi", unsigned releases accepted by the user (checksum only). The first real update needs a
-  published release with the MSI and `SHA256SUMS.txt`: **not yet tried end to end**.
+  "Mimi". `SHA256SUMS.txt` must carry a valid minisign signature (`tools/sign-release.ps1`,
+  see `docs/development.md`); a release is signed by the owner, who types the passphrase. **Not yet
+  tried end to end:** needs a signed release, then an update from it to the next.
 - Only one copy of Mimi may run (two would overwrite each other's changes to the vault).
 - No system tray: MimiDesktop's tray logic is deliberately not ported.
 - Files match MimiDesktop's byte for byte today (vault scrypt N is accepted up to 2^18). Own folder `%APPDATA%\Mimi`; no

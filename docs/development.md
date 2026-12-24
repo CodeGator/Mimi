@@ -66,7 +66,15 @@ made-up vault in a scratch folder and quits. Scenes are listed in `crates/mimi-a
   waits for the app to close, checks the installer again while holding it, runs `msiexec /passive`
   and starts Mimi with `--after-update <report>`. The vault is locked before the app closes and
   nothing of it passes to the helper. The report is read once; give new fields a serde default.
-- Decision (user): releases are unsigned. The checksum guards the download, not the release: both
-  come from the same place. Someone who controls the repository or its release build could publish
-  a harmful update; that is accepted and the guide says so.
+- Signed updates (minisign): the maintainer signs `SHA256SUMS.txt` on their own computer with
+  `tools/sign-release.ps1`; the release gets `SHA256SUMS.txt.minisig`. The public key is built in
+  (`updates/update-key.pub`, `include_str!`) and `download::fetch` refuses any update whose
+  checksums lack a valid signature, before the installer is downloaded. Only current minisign
+  signatures are accepted (`allow_legacy = false`). The key is SLH-DSA, whose signatures are about
+  10 KB as text, hence the 32 KiB limit. The private key (`%USERPROFILE%\.minisign\mimi.key`,
+  passphrase) is never committed or put in CI: anyone who can edit the workflow could read it. A
+  lost key cannot be replaced for installed copies. Rotating the key means shipping a release signed
+  with the old key that carries the new one. The MSI itself is not Authenticode-signed.
+  `./tools/sign-release.ps1 -Init` makes the key pair once (the repo file is a `REPLACE_ME`
+  placeholder until then, and `release.yml` fails a `release` build while it is).
 - Tests never reach GitHub or run an installer: they use `stand_in` / `stand_in_files` and closures.

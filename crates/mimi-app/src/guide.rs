@@ -209,11 +209,12 @@ const GUIDE: &[Section] = &[
              runs the installer (Windows asks for your permission) and starts again. Your vault \
              is not touched. Any other copy, such as the portable zip, can only open the \
              download page.",
-            "Releases are not digitally signed, so Windows and your browser may warn about the \
-             installer. The checksum shows that the download is complete and is the one on the \
-             release page; it cannot show that the release itself is trustworthy. If you would \
-             rather not update this way, download the new version yourself, or stay on the one \
-             you have.",
+            "Every release's checksum file is signed with a key that only Mimi's maintainer holds, \
+             and Mimi has the matching public key built in. Mimi installs an update only if that \
+             signature is valid and the installer matches the signed checksum. The installer \
+             itself is not signed with a Windows certificate, so Windows and your browser may \
+             still warn about it if you download it yourself. If you would rather not update this \
+             way, download the new version yourself, or stay on the one you have.",
         ],
     },
     Section {

@@ -16,6 +16,7 @@ rust-version = "1.100"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"
+minisign-verify = "0.3"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
